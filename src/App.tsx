@@ -1,4 +1,12 @@
+import { TaskProgress } from "@/components/TaskProgress";
+
+import { Appearance } from "@/components/Appearance";
+import { UpdateCheck } from "@/components/UpdateCheck";
+import { SettingsMenu, Notifications, type SettingsPage } from "@/components/SettingsMenu";
+import { EmptyState } from "@/components/EmptyState";
+import { useDrafts } from "@/hooks/use-drafts";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -7,14 +15,14 @@ import {
   useState,
 } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Search, Settings, X } from "lucide-react";
+import { CircleCheck, ChevronLeft, ChevronDown, Undo2, Layers, ArrowRight, CornerDownLeft, SearchX, Search, Settings, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { EmptyList } from "@/components/EmptyList";
-import { ShortcutSettings } from "@/components/ShortcutSettings";
+import { GeneralSettings, DataSettings, ShortcutSettings } from "@/components/ShortcutSettings";
 import { TabStrip } from "@/components/TabStrip";
 import { TodoRow } from "@/components/TodoRow";
 import { WhatsNew } from "@/components/WhatsNew";
@@ -23,7 +31,9 @@ import { useToday } from "@/hooks/use-today";
 import { soleDate } from "@/lib/dates";
 import { t, type MessageKey } from "@/lib/i18n";
 import { hasAddedTask, markTaskAdded } from "@/lib/onboarding";
-import { compareDated, withDates } from "@/lib/order";
+import { layoutKey, move, organize, ranked, readLayout } from "@/lib/organization";
+import { useReorder } from "@/hooks/use-reorder";
+import { Overview } from "@/components/Overview";
 import {
   releaseFor,
   rememberVersion,
@@ -178,30 +188,66 @@ function closedTabText({ tab, todos }: ClosedTab): string {
  * mesmo `grid-rows` de sempre. O `title` continua, como leitura de relance.
  */
 function NoticeMessage({
+  active,
   notice,
   undoing,
   onUndo,
   onDismiss,
 }: {
+  active: boolean;
   notice: Notice;
   undoing: boolean;
   onUndo: (run: () => Promise<void>) => void;
   onDismiss: () => void;
 }) {
   const [detailOpen, setDetailOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const remaining = useRef(NOTICE_TIMEOUT_MS);
+  const paused = hovered || focused || detailOpen || undoing;
+  const timed = active && !(notice.kind === "error" && notice.sticky);
+
+  // A chave da mensagem reinicia o relógio. A janela em segundo plano
+  // devolve o prazo inteiro, já a leitura pausa no ponto em que parou.
+  useEffect(() => {
+    if (!timed) {
+      remaining.current = NOTICE_TIMEOUT_MS;
+      return;
+    }
+    if (paused) return;
+    const start = performance.now();
+    const timer = setTimeout(onDismiss, remaining.current);
+    return () => {
+      clearTimeout(timer);
+      remaining.current = Math.max(0, remaining.current - (performance.now() - start));
+    };
+  }, [timed, paused, onDismiss]);
+
   const detail = notice.kind === "error" ? notice.detail : "";
 
   return (
     <div
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+      }}
       role={notice.kind === "error" ? "alert" : "status"}
       className={[
-        "rounded-md px-2 py-1 text-xs",
+        "notice-strip relative rounded-md px-2 py-1.5 text-xs",
         notice.kind === "error"
           ? "bg-destructive/10 text-destructive"
           : "bg-muted text-muted-foreground",
       ].join(" ")}
     >
-      <div className="flex items-start gap-1">
+      {timed && notice.kind === "undo" && (
+        <span aria-hidden className="undo-time" style={{
+          animationDuration: NOTICE_TIMEOUT_MS + "ms",
+          animationPlayState: paused ? "paused" : "running",
+        }} />
+      )}
+      <div className="flex items-center gap-1">
         {/* O `title` segue valendo como atalho de mouse; o botão abaixo é o
             caminho que funciona para todo mundo. */}
         <p
@@ -222,7 +268,7 @@ function NoticeMessage({
             onClick={() => onUndo(notice.run)}
             className="-my-0.5 shrink-0 text-xs"
           >
-            {t("notice.undo")}
+            <Undo2 aria-hidden className="size-3" />{t("notice.undo")}
           </Button>
         )}
         {detail !== "" && (
@@ -250,11 +296,8 @@ function NoticeMessage({
           <X className="size-3" />
         </button>
       </div>
-      {/* `line-clamp-4` é só visual: o texto inteiro está no DOM para o leitor
-          de tela, e continua no `title` para o mouse. Um erro de várias linhas
-          não pode comer a lista — a faixa cresce, mas com teto. */}
       {detailOpen && (
-        <p title={detail} className="mt-1 wrap-anywhere line-clamp-4 text-micro">
+        <p tabIndex={0} className="mt-1 max-h-16 overflow-auto rounded-sm text-micro wrap-anywhere select-text focus-visible:outline-1">
           {detail}
         </p>
       )}
@@ -263,11 +306,19 @@ function NoticeMessage({
 }
 
 function App() {
-  const [tabs, setTabs] = useState<Tab[]>([]);
+  const [rawTabs, setTabs] = useState<Tab[]>([]);
+  const [layout, setLayout] = useState(readLayout);
+  const tabs = useMemo(() => ranked(rawTabs, layout.tabs), [rawTabs, layout.tabs]);
+  const pins = useMemo(() => new Set(layout.pinned), [layout.pinned]);
+  const togglePin = useCallback((id: string) => {
+    setLayout((prev) => ({ ...prev, pinned: prev.pinned.includes(id)
+      ? prev.pinned.filter((item) => item !== id) : [...prev.pinned, id] }));
+  }, []);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [todos, setTodos] = useState<Todo[]>([]);
-  const [draft, setDraft] = useState("");
+  const { draft, waiting, setDraft, recover, cycle } = useDrafts(activeTabId);
+  const [busy, setBusy] = useState(() => new Set<string>());
   const [notice, setNotice] = useState<Notice | null>(null);
   /**
    * O último aviso que a faixa mostrou — inclusive depois de `notice` virar
@@ -336,14 +387,16 @@ function App() {
    */
   const [dayFirst, setDayFirst] = useState(true);
   /**
-   * Se o painel do atalho está ocupando a área da lista.
+   * Configurações e visão geral ocupam a área da lista.
    *
    * Não é uma camada por cima: o app não tem modal nem popover, e a área da lista é
    * o único lugar com espaço para uma segunda vista sem gastar altura permanente
    * (Regra do Custo de Altura). Enquanto ele está aberto, a lista não está na tela —
    * e é por isso que as teclas de aba ficam desligadas ali embaixo.
    */
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [section, setSection] = useState<SettingsPage | null>(null);
+  const [panel, setPanel] = useState<"settings" | "overview" | null>(null);
+  const panelOpen = panel !== null;
   /**
    * As novidades da versão instalada, quando ela é nova para quem abriu (Adendo
    * 17). `null` é o normal: quase toda abertura não tem o que anunciar. Guarda a
@@ -376,6 +429,8 @@ function App() {
   // dois. Sem este selo, a resposta da PRIMEIRA aba poderia chegar depois e
   // encher a tela da segunda com a lista errada.
   const loadRef = useRef(0);
+  // Uma leitura pode trazer o retrato de antes de um Enter já confirmado.
+  const addsDuringLoad = useRef<{ tabId: string; items: Todo[] } | null>(null);
   // O mesmo remédio para as contagens por aba (Adendo 13): só a leitura mais
   // recente escreve no estado.
   const countsSeal = useRef(0);
@@ -419,17 +474,17 @@ function App() {
    * O painel aberto, legível de dentro do listener de foco de janela — que é
    * assinado uma vez e não pode reassinar a cada abertura do painel.
    */
-  const settingsRef = useRef(false);
-  settingsRef.current = settingsOpen;
+  const panelRef = useRef(false);
+  panelRef.current = panelOpen;
   /**
    * O painel estava aberto no render anterior. Serve a uma coisa só: reconhecer o
    * instante em que ele **fecha**, para devolver o cursor ao campo.
    *
-   * `settingsRef` acima não serve para isto: ele é escrito no render, então quando
+   * `panelRef` acima não serve para isto: ele é escrito no render, então quando
    * um efeito roda ele já vale o valor novo. Este é escrito dentro do efeito, e é
    * o que sobra do render anterior.
    */
-  const settingsWasOpen = useRef(false);
+  const panelWasOpen = useRef(false);
   /**
    * As tarefas que o desfazer atual repõe, e o aviso a que ele pertence.
    *
@@ -468,6 +523,15 @@ function App() {
   );
   const allDone = todos.length > 0 && pending === 0;
 
+  // A lista zera durante a troca de aba. Manter o último resumo confirmado
+  // até a leitura terminar evita anunciar um zero transitório e remontar o SVG.
+  const lastSummary = useRef({ total: 0, pending: 0 });
+  useLayoutEffect(() => {
+    if (!loading) lastSummary.current = { total: todos.length, pending };
+  }, [loading, todos.length, pending]);
+  const summary = loading ? lastSummary.current : { total: todos.length, pending };
+  const finished = summary.total > 0 && summary.pending === 0;
+
   // O estado fica sempre na ordem canônica do contrato; a ordem de exibição é
   // aplicada só aqui, na borda da renderização. A busca filtra ANTES de ordenar,
   // para a animação FLIP continuar valendo sobre o subconjunto visível.
@@ -487,6 +551,8 @@ function App() {
     () => globalFiltered.filter((item) => item.tab_id !== activeTabId),
     [globalFiltered, activeTabId],
   );
+  const resultCount = filtered.length + otherFiltered.length;
+  const searchReady = isSearching && searchAllTodos !== null;
   const otherByTab = useMemo(() => {
     const map = new Map<string, number>();
     for (const item of otherFiltered) map.set(item.tab_id, (map.get(item.tab_id) ?? 0) + 1);
@@ -505,11 +571,23 @@ function App() {
   // depende dele, e a lista reordena junto na meia-noite. As chaves são
   // resolvidas UMA vez por tarefa (`withDates`): o comparador roda O(n log n)
   // vezes, e cada leitura é uma regex no título.
-  const visible = useMemo(() => {
-    const dated = withDates(filtered, today, dayFirst);
-    dated.sort(compareDated);
-    return dated.map((entry) => entry.todo);
-  }, [filtered, today, dayFirst]);
+  const manual = activeTabId ? layout.orders[activeTabId] : undefined;
+  const visible = useMemo(() => organize(filtered, today, dayFirst, pins, manual),
+    [filtered, today, dayFirst, pins, manual]);
+  const completed = todos.length - pending;
+  const collapsed = !isSearching && !!activeTabId && layout.collapsed.includes(activeTabId);
+  const rowIds = useMemo(() => visible.map((item) => item.id), [visible]);
+  const reorderRows = useReorder(rowIds, (from, to) => {
+    if (!activeTabId || isSearching || busy.size || rowIds.some((id) => id.startsWith(OPTIMISTIC_PREFIX))) return;
+    const a = visible.find((item) => item.id === from);
+    const b = visible.find((item) => item.id === to);
+    if (!a || !b || a.done !== b.done || (!a.done && pins.has(from) !== pins.has(to))) return;
+    setLayout((prev) => ({ ...prev, orders: {
+      ...prev.orders, [activeTabId]: move(rowIds, from, to),
+    } }));
+  }, false, (id, tab) => {
+    if (activeTabId && tab !== activeTabId && !busy.size && tabs.some(item => item.id === tab)) handleMove(id, tab);
+  });
 
   // A linha em edição pode sumir sem passar por `onCancelEdit`: remover a tarefa
   // ou limpar as concluídas desmonta o editor por baixo. `editingId` ficava
@@ -556,10 +634,25 @@ function App() {
   // campo, e a assinatura só muda quando `visible` muda — reconstruir a string
   // O(n) por tecla é trabalho que o próprio hook existe para evitar.
   const flipSignature = useMemo(
-    () => visible.map((item) => `${item.id}:${item.done ? 1 : 0}`).join(),
-    [visible],
+    () => visible.filter(item => !collapsed || !item.done).map((item) => `${item.id}:${item.done ? 1 : 0}`).join(),
+    [visible, collapsed],
   );
-  const carryOver = useFlipRows(listRef, flipSignature);
+  const page = panel === "settings" ? section ?? panel : panel;
+  const lastPanel = useRef(page);
+  useLayoutEffect(() => {
+    if (lastPanel.current === page) return;
+    const from = lastPanel.current;
+    lastPanel.current = page;
+    const content = listBoxRef.current;
+    if (!content || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const transition = content.animate([
+      { opacity: 0.35, transform: from && page ? `translateX(${page === "settings" ? -6 : 6}px)` : `translateY(${page ? 5 : -4}px)` },
+      { opacity: 1, transform: "none" },
+    ], { duration: 165, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
+    return () => transition.cancel();
+  }, [page]);
+
+  const carryOver = useFlipRows(listRef, panelOpen ? "" : flipSignature);
 
   /**
    * A mensagem na tela é NOSSA, escolhida pela operação que falhou, e diz o que
@@ -581,6 +674,14 @@ function App() {
       detail: errorDetail(err),
     });
   }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(layoutKey, JSON.stringify(layout));
+    } catch (err) {
+      fail(err, "view.storage");
+    }
+  }, [layout, fail]);
 
   /**
    * Devolve o `id` do aviso que criou. Quem precisa dele é o lote de remoções: ele
@@ -626,7 +727,11 @@ function App() {
    */
   const focusRowAt = useCallback((index: number): boolean => {
     const rows = listRef.current?.querySelectorAll<HTMLElement>("[data-todo-id]");
-    if (rows === undefined || rows.length === 0) return false;
+    if (!rows?.length) {
+      const group = listRef.current?.querySelector<HTMLButtonElement>("[data-completed-toggle]");
+      group?.focus();
+      return !!group;
+    }
     const alvo = rows[Math.min(Math.max(index, 0), rows.length - 1)];
     const box = alvo?.querySelector<HTMLElement>('[data-slot="checkbox"]');
     if (!box) return false;
@@ -643,13 +748,14 @@ function App() {
    * desenhar sem saber qual é a combinação atual. Botão que não responde é o defeito
    * que ninguém reporta como defeito.
    */
-  const handleToggleSettings = useCallback(() => {
-    setSettingsOpen((aberto) => !aberto);
+  const openSettings = useCallback(() => {
+    setSection(null);
+    setPanel("settings");
     if (shortcut !== null) return;
     void getShortcut()
       .then(setShortcut)
       .catch((err: unknown) => {
-        setSettingsOpen(false);
+        setPanel(null);
         fail(err, "error.shortcutRead");
       });
   }, [shortcut, fail]);
@@ -688,11 +794,17 @@ function App() {
   const loadTodosFor = useCallback(
     async (tabId: string): Promise<Todo[] | null> => {
       const token = (loadRef.current += 1);
+      const additions: Todo[] = [];
+      addsDuringLoad.current = { tabId, items: additions };
       setLoading(true);
       try {
         const list = await listTodos(tabId);
         if (loadRef.current !== token) return null;
-        const ordenada = [...list].sort(byCreatedAt);
+        const known = new Set(list.map((item) => item.id));
+        const ordenada = [
+          ...list,
+          ...additions.filter((item) => !known.has(item.id)),
+        ].sort(byCreatedAt);
         setTodos(ordenada);
         // Devolve a lista, e não só grava no estado: a carga inicial precisa
         // saber se havia tarefa em disco para decidir se esta é uma instalação
@@ -705,6 +817,7 @@ function App() {
         fail(err, "error.load");
         return null;
       } finally {
+        if (addsDuringLoad.current?.items === additions) addsDuringLoad.current = null;
         if (loadRef.current === token) setLoading(false);
       }
     },
@@ -734,7 +847,7 @@ function App() {
           // das quatro leituras, e uma falha nele não pode derrubar as três que
           // trazem a lista do usuário para a tela. Sem isto, um erro aqui viraria
           // "não foi possível carregar suas tarefas" com as tarefas intactas no
-          // disco. O painel tem a segunda chance dele em `handleToggleSettings`.
+          // disco. O painel tem a segunda chance dele em `openSettings`.
           getShortcut().catch(() => null),
           // Junto das outras pelo mesmo motivo, e com o mesmo `catch` local: a
           // ordem de dia e mês é a menos importante das cinco leituras — errá-la
@@ -839,7 +952,7 @@ function App() {
       '[data-slot="scroll-area-viewport"]',
     );
     if (viewport) viewport.scrollTop = 0;
-  }, [activeTabId]);
+  }, [activeTabId, panel, section]);
 
   // O ciclo do app é ⌃⌥T → digitar → Enter → ⌃⌥T. O `autoFocus` do campo só vale
   // na montagem, então a janela que voltava pelo atalho ou pelo tray chegava sem
@@ -862,7 +975,7 @@ function App() {
         // O painel do atalho tem a mesma posse: o capturador de teclas perde a
         // captura no `blur`, e mandar o cursor para o campo de nova tarefa ao voltar
         // o foco cancelaria a combinação que a pessoa estava apertando.
-        if (settingsRef.current) return;
+        if (panelRef.current) return;
         draftRef.current?.focus();
       })
       .then((fn) => {
@@ -895,33 +1008,27 @@ function App() {
    * árvore, ou o `body` o receberia em seguida.
    */
   useEffect(() => {
-    if (settingsWasOpen.current && !settingsOpen) focusDraft();
-    settingsWasOpen.current = settingsOpen;
-  }, [settingsOpen, focusDraft]);
+    if (panelWasOpen.current && !panelOpen) focusDraft();
+    panelWasOpen.current = panelOpen;
+  }, [panelOpen, focusDraft]);
 
-  // Auto-dispensa do aviso, com duas condições que não estavam aqui.
-  //
-  // **`sticky` não conta o tempo.** O aviso de arquivo ilegível fala de algo que
-  // aconteceu antes de a janela existir; ele espera o `×`.
-  //
-  // **A contagem só corre com a janela na frente.** O ciclo do app é esconder e
-  // voltar dezenas de vezes por dia, e os 6 segundos rodavam com a janela
-  // escondida: apagar uma tarefa e apertar `⌃⌥T` gastava a janela inteira de
-  // desfazer sem ninguém olhando. Voltar ao foco reinicia a contagem, e é o
-  // desfecho certo — o aviso ainda não foi lido.
+  const dismissNotice = useCallback(() => {
+    if (document.activeElement?.closest(".notice-strip")) {
+      const field = searchRef.current?.closest("[inert]") ? null : searchRef.current;
+      (field ?? draftRef.current)?.focus();
+    }
+    setNotice(null);
+  }, []);
+
+  // Liberar também a função de desfazer e os itens do lote após a saída.
   useEffect(() => {
-    if (notice === null || (notice.kind === "error" && notice.sticky)) return;
-    if (!windowFocused) return;
-    const timer = setTimeout(() => setNotice(null), NOTICE_TIMEOUT_MS);
-    return () => clearTimeout(timer);
-  }, [notice, windowFocused]);
+    if (notice || !shownNotice) return;
+    const exit = setTimeout(() => setShownNotice(null), 160);
+    return () => clearTimeout(exit);
+  }, [notice, shownNotice]);
 
-  // A contagem por aba acompanha a lista e as abas. Sem `fail` no catch, de
-  // propósito: a contagem é carona no `title` do chip, e uma leitura que falhou
-  // custa um tooltip sem número — avisar em vermelho por isso seria alarme sem
-  // dado perdido. O selo é o mesmo remédio do `loadRef`: duas mutações seguidas
-  // põem duas leituras em voo, e só a mais recente pode escrever — a resposta
-  // dela é a única garantida de vir de depois da última mutação.
+  // A aba ativa usa a lista local. Para as outras, atualizar após a gravação
+  // e ignorar respostas que chegaram fora de ordem.
   useEffect(() => {
     const token = (countsSeal.current += 1);
     void listPendingCounts()
@@ -932,7 +1039,7 @@ function App() {
         setCounts(mapa);
       })
       .catch(() => {});
-  }, [todos, tabs]);
+  }, [todos, tabs, busy]);
 
   // Busca global: quando há query, carrega TODAS as abas para avisar de resultados
   // em outras abas. Sem IPC novo — só `list_todos` por aba, que já existe. A lista
@@ -1036,20 +1143,20 @@ function App() {
    */
   useLayoutEffect(() => {
     const id = revealRef.current;
-    if (id === null) return;
+    if (id === null || loading || panelOpen) return;
     revealRef.current = null;
     const row = listRef.current?.querySelector<HTMLElement>(
       `[data-todo-id="${CSS.escape(id)}"]`,
     );
     row?.scrollIntoView({ block: "nearest" });
-  }, [visible]);
+  }, [visible, loading, panelOpen]);
 
   // Escape em camadas. A janela não tem decoração de OS, então Escape é o único
   // caminho de teclado para fora dela — mas escondê-la com texto por enviar
   // perderia o que foi digitado, que é o pior desfecho possível aqui.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented || document.body.hasAttribute("data-dragging")) return;
       // Há edição inline aberta: quem trata o Escape é o campo, e só ele.
       if (editing !== null || editingTab !== null) return;
       // O menu de contexto aberto é a camada mais de fora (Adendo 13): o Escape
@@ -1062,8 +1169,9 @@ function App() {
       // painel e não a janela. Esconder a janela por baixo de um painel aberto
       // devolveria a pessoa, no próximo atalho, a uma tela de configuração que ela
       // já tinha terminado.
-      if (settingsOpen) {
-        setSettingsOpen(false);
+      if (panelOpen) {
+        if (panel === "settings" && section) backToMenu();
+        else setPanel(null);
         return;
       }
       // A busca é a camada logo abaixo do painel: Escape limpa e depois fecha.
@@ -1107,7 +1215,7 @@ function App() {
     // do React, com o estado que valia quando a tecla foi apertada.
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [editing, editingTab, fail, settingsOpen, searchOpen, searchQuery, whatsNew, dismissWhatsNew]);
+  }, [editing, editingTab, fail, panelOpen, panel, section, searchOpen, searchQuery, whatsNew, dismissWhatsNew, setDraft]);
 
   // `⌘F` / `Ctrl+F` abre e foca a busca. É o atalho de buscar que já se
   // sabe (mesma razão do `⌘T` nas abas), e sem ele a busca só teria caminho de
@@ -1116,7 +1224,7 @@ function App() {
   // aba respeitam — e é engolido para não disparar o Buscar nativo da webview.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (editing !== null || editingTab !== null || settingsOpen) return;
+      if (editing !== null || editingTab !== null || panelOpen) return;
       if (!hasModKey(e) || e.altKey || e.shiftKey) return;
       if (e.key.toLowerCase() !== "f") return;
       e.preventDefault();
@@ -1134,7 +1242,7 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editing, editingTab, settingsOpen, searchOpen]);
+  }, [editing, editingTab, panelOpen, searchOpen]);
 
   // `data-tauri-drag-region` sozinho não move a janela no macOS com
   // `decorations: false` + `transparent: true` (Adendo 1). O atributo fica como
@@ -1187,6 +1295,9 @@ function App() {
 
     try {
       const created = await addTodo(title, activeTabId);
+      if (addsDuringLoad.current?.tabId === tabId) {
+        addsDuringLoad.current.items.push(created);
+      }
       // A resposta chegou e a tela já é de outra aba: a tarefa está gravada na aba
       // certa, e é lá que ela vai aparecer. Escrever aqui poria uma linha da aba
       // anterior na lista da aba atual.
@@ -1256,46 +1367,38 @@ function App() {
       // A linha otimista sai de onde ela estiver — mesmo se a tela já for de outra
       // aba, porque ela pertence a esta e não pode ficar pendurada em lugar nenhum.
       setTodos((prev) => prev.filter((item) => item.id !== optimistic.id));
-      // O texto só volta ao campo se ele ainda for o campo da mesma aba: devolver
-      // numa aba diferente ofereceria a tarefa recusada para o lugar errado.
-      if (activeTabRef.current === tabId) {
-        setDraft(title); // devolve o texto para não perder o que foi digitado
-      }
+      recover(draft);
       fail(err, "error.add");
     }
   }
 
-  /**
-   * O esqueleto de TODA mutação otimista de tarefa: guardar a lista e a aba em
-   * que o gesto começou, aplicar o palpite na tela, esperar o disco — e, no
-   * erro, devolver a lista SÓ se a tela ainda for daquela aba (a guarda do
-   * Adendo 8) antes de nomear a falha.
-   *
-   * Existe porque o padrão estava copiado em seis handlers, e foi numa das
-   * cópias que a guarda ficou de fora (o `applyRestored` do desfazer). O que
-   * varia mora em `run`: a chamada IPC, a escrita confirmada — que continua
-   * responsável pela PRÓPRIA guarda, porque cada uma escreve uma coisa — e a
-   * oferta de desfazer.
-   */
+  // Cada operação é dona apenas das suas linhas. As demais continuam
+  // editáveis, inclusive quando o disco demora ou recusa uma gravação.
   const mutateTodos = useCallback(
     async (opts: {
+      ids: string[];
       errorKey: MessageKey;
       optimistic: (prev: Todo[]) => Todo[];
       run: () => Promise<void>;
     }) => {
       setNotice(null);
-      const before = todos;
       const tabId = activeTabId;
+      const ids = new Set(opts.ids);
+      const affected = todos.filter((item) => ids.has(item.id));
+      setBusy((prev) => new Set([...prev, ...ids]));
       setTodos(opts.optimistic);
       try {
         await opts.run();
       } catch (err) {
-        // `before` é a lista DESTA aba. Repô-la depois de o usuário ter trocado
-        // de aba encheria a tela da outra com tarefas que não são dela — e faria
-        // isso no caminho de erro, que é justamente onde o app promete que a
-        // tela continua contando a verdade.
-        if (activeTabRef.current === tabId) setTodos(before);
+        if (activeTabRef.current === tabId) {
+          setTodos((prev) => [
+            ...prev.filter((item) => !ids.has(item.id)),
+            ...affected,
+          ].sort(byCreatedAt));
+        }
         fail(err, opts.errorKey);
+      } finally {
+        setBusy((prev) => new Set([...prev].filter((id) => !ids.has(id))));
       }
     },
     [todos, activeTabId, fail],
@@ -1318,9 +1421,33 @@ function App() {
   // caractere que numa lista longa vira latência de digitação. Com identidade
   // estável nos handlers, as teclas não tocam nas linhas; elas só re-renderizam
   // quando `todos` de fato muda.
+  // As linhas que saem ficam fora do fluxo e da navegação. A gravação
+  // e o deslocamento das vizinhas começam no mesmo clique.
+  const [exits, setExits] = useState<Map<string, number>>(() => new Map());
+  useEffect(() => {
+    if (!exits.size) return;
+    const timer = setTimeout(() => setExits(new Map()), 230);
+    return () => clearTimeout(timer);
+  }, [exits]);
+
   const handleToggle = useCallback(
-    (id: string) =>
-      mutateTodos({
+    (id: string) => {
+      if (collapsed) {
+        const rows = Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-todo-id]") ?? []);
+        const index = rows.findIndex(row => row.dataset.todoId === id);
+        const row = rows[index];
+        if (row && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          const top = row.offsetTop;
+          setExits(prev => new Map(prev).set(id, top));
+        }
+        if (row?.contains(document.activeElement)) {
+          requestAnimationFrame(() => {
+            if (document.activeElement === document.body || row.contains(document.activeElement)) focusRowAt(index);
+          });
+        }
+      }
+      return mutateTodos({
+        ids: [id],
         errorKey: "error.toggle",
         // A linha muda de grupo já no clique e o FLIP a leva deslizando até o
         // novo lugar. Se o backend recusar, o rollback a devolve — e a volta é
@@ -1330,24 +1457,22 @@ function App() {
             item.id === id ? { ...item, done: !item.done } : item,
           ),
         run: async () => applyUpdated(await toggleTodo(id)),
-      }),
-    [mutateTodos, applyUpdated],
+      });
+    },
+    [mutateTodos, applyUpdated, collapsed, focusRowAt],
   );
 
-  /**
-   * `restore_todos` devolve a lista completa DAQUELA aba (Esclarecimento 5.1) —
-   * todas as tarefas de uma chamada pertencem à mesma aba, que é o caso dos dois
-   * desfazeres que o comando atende. O filtro por `tab_id` fica como redundância
-   * barata: cada tarefa já carrega a sua aba, e a tela nunca exibe tarefa de
-   * outra por um retorno mais largo do que o esperado.
-   */
-  const applyRestored = useCallback((restored: Todo[], tabId: string) => {
-    // A guarda de aba do Adendo 8, que vale para TODA escrita depois de um
-    // `await`: clicar em "Desfazer" e trocar de aba com o `restore_todos` em
-    // voo poria a lista da aba antiga na tela da nova. O disco já restaurou —
-    // a lista certa aparece quando o usuário voltar àquela aba.
+  // restore_todos devolve a aba inteira. Incorporar somente o lote desfeito.
+  const restoreBatch = useCallback(async (items: Todo[], tabId: string) => {
+    const restored = await restoreTodos(items);
     if (activeTabRef.current !== tabId) return;
-    setTodos(restored.filter((item) => item.tab_id === tabId).sort(byCreatedAt));
+    const ids = new Set(items.map((item) => item.id));
+    setTodos((prev) => {
+      const present = new Set(prev.map((item) => item.id));
+      const missing = restored.filter((item) =>
+        item.tab_id === tabId && ids.has(item.id) && !present.has(item.id));
+      return [...prev, ...missing].sort(byCreatedAt);
+    });
   }, []);
 
   const handleDelete = useCallback(
@@ -1377,6 +1502,7 @@ function App() {
         });
       }
       return mutateTodos({
+        ids: [id],
         errorKey: "error.delete",
         optimistic: (prev) => prev.filter((item) => item.id !== id),
         run: async () => {
@@ -1407,14 +1533,14 @@ function App() {
             // duas voltam juntas ou nenhuma volta — que é o desfecho certo para um
             // desfazer de um clique só.
             async () => {
-              applyRestored(await restoreTodos(items), tabId);
+              await restoreBatch(items, tabId);
             },
           );
           removedBatch.current = { tabId, items, noticeId };
         },
       });
     },
-    [todos, activeTabId, mutateTodos, offerUndo, applyRestored, focusRowAt, focusDraft],
+    [todos, activeTabId, mutateTodos, offerUndo, restoreBatch, focusRowAt, focusDraft],
   );
 
   /**
@@ -1485,6 +1611,7 @@ function App() {
       // lugar nenhum, e é a data DELE que decide se o lembrete precisa se mexer.
       const tituloAnterior = todos.find((item) => item.id === id)?.title ?? "";
       return mutateTodos({
+        ids: [id],
         errorKey: "error.rename",
         optimistic: (prev) =>
           prev.map((item) => (item.id === id ? { ...item, title } : item)),
@@ -1528,6 +1655,7 @@ function App() {
             ),
       );
       return mutateTodos({
+        ids: [id],
         errorKey: "error.move",
         optimistic: (prev) => prev.filter((item) => item.id !== id),
         run: async () => {
@@ -1561,6 +1689,7 @@ function App() {
   const handleSetRepeat = useCallback(
     (id: string, repeat: Repeat) =>
       mutateTodos({
+        ids: [id],
         errorKey: "error.repeat",
         optimistic: (prev) =>
           prev.map((item) => (item.id === id ? { ...item, repeat } : item)),
@@ -1592,6 +1721,7 @@ function App() {
       const alarme = reminder === "none" ? null : alarmeDe(alvo.title, reminder);
       if (reminder !== "none" && alarme === null) return;
       return mutateTodos({
+        ids: [id],
         errorKey: "error.remind",
         optimistic: (prev) =>
           prev.map((item) =>
@@ -1647,6 +1777,7 @@ function App() {
     // ainda existe — o que reprovaria o lote INTEIRO, matando o desfazer das
     // que de fato saíram.
     const removed = todos.filter((item) => item.done && item.repeat === "none");
+    const removedIds = new Set(removed.map((item) => item.id));
     // O mesmo resgate de foco do `handleDelete`, para o outro jeito de remover
     // pelo teclado: limpar tudo o que era limpável DESABILITA o próprio botão,
     // e um botão desabilitado solta o foco no `body`. Aqui não há linha vizinha
@@ -1655,20 +1786,16 @@ function App() {
       if (document.activeElement === document.body) focusDraft();
     });
     return mutateTodos({
+      ids: [...removedIds],
       errorKey: "error.clear",
-      optimistic: (prev) =>
-        prev.filter((item) => !item.done || item.repeat !== "none"),
+      optimistic: (prev) => prev.filter((item) => !removedIds.has(item.id)),
       run: async () => {
-        const remaining = await clearCompleted(tabId);
-        // **A gravação em disco dá tempo de o usuário trocar de aba.** Sem esta
-        // guarda, `remaining` — que é a lista da aba ANTERIOR — era escrita na
-        // tela da aba nova, e no caminho de sucesso, sem erro nenhum a que culpar.
-        if (activeTabRef.current === tabId) {
-          setTodos([...remaining].sort(byCreatedAt));
-        }
+        // O palpite já removeu o lote. A resposta completa pode ser anterior
+        // a outra inclusão e não deve substituir a lista na tela.
+        await clearCompleted(tabId);
         if (removed.length > 0) {
           offerUndo(t("undo.completedRemoved", { n: removed.length }), async () => {
-            applyRestored(await restoreTodos(removed), tabId);
+            await restoreBatch(removed, tabId);
           });
         }
       },
@@ -1678,10 +1805,17 @@ function App() {
   async function handleUndo(run: () => Promise<void>) {
     // O desfazer é tudo ou nada, e a segunda chamada do mesmo desfazer falharia
     // inteira porque os ids já teriam voltado. Daí o botão valer um clique só.
+    const offer = noticeRef.current;
+    const hadFocus = document.activeElement?.closest(".notice-strip");
     setUndoing(true);
     try {
       await run();
-      setNotice(null);
+      if (noticeRef.current === offer) {
+        if (hadFocus && document.activeElement === document.body) {
+          (searchOpen ? searchRef : draftRef).current?.focus();
+        }
+        dismissNotice();
+      }
     } catch (err) {
       fail(err, "error.undo");
     } finally {
@@ -1710,7 +1844,7 @@ function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (notice === null || notice.kind !== "undo" || undoing) return;
       // Edição inline e painel têm posse do teclado, como nos outros efeitos.
-      if (editing !== null || editingTab !== null || settingsOpen) return;
+      if (editing !== null || editingTab !== null || panelOpen) return;
       // Menu de contexto aberto: o teclado é dele (Adendo 13).
       if (document.querySelector('[data-slot="context-menu-content"]')) return;
       if (!hasModKey(e) || e.altKey || e.shiftKey) return;
@@ -1722,7 +1856,7 @@ function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint não vigia este arquivo (ver o efeito das teclas de aba); a condição
     // que sustenta a omissão de `handleUndo` está no comentário acima.
-  }, [notice, undoing, editing, editingTab, settingsOpen]);
+  }, [notice, undoing, editing, editingTab, panelOpen]);
 
   function handleSelectTab(id: string) {
     // Trocar de aba é "voltar para a lista", a mesma classe de gesto que
@@ -1781,7 +1915,7 @@ function App() {
   async function handleRenameTab(id: string, name: string) {
     setEditingTabId(null);
     setNotice(null);
-    const before = tabs;
+    const before = tabs.find((tab) => tab.id === id);
     setTabs((prev) =>
       prev.map((item) => (item.id === id ? { ...item, name } : item)),
     );
@@ -1790,7 +1924,8 @@ function App() {
       const updated = await renameTab(id, name);
       setTabs((prev) => prev.map((item) => (item.id === id ? updated : item)));
     } catch (err) {
-      setTabs(before);
+      if (before) setTabs((prev) => prev.map((tab) =>
+        tab.id === id && tab.name === name ? before : tab));
       fail(err, "error.tabRename");
     }
   }
@@ -1813,8 +1948,8 @@ function App() {
     dismissWhatsNew();
     setEditingTabId(null);
     const beforeTabs = tabs;
-    const beforeTodos = todos;
-    const beforeActive = activeTabId;
+    const closing = tabs.find((tab) => tab.id === id);
+    if (!closing) return;
     const wasActive = id === activeTabId;
     const next = wasActive ? neighbourTabId(beforeTabs, id) : activeTabId;
 
@@ -1822,17 +1957,17 @@ function App() {
     if (wasActive) {
       setActiveTabId(next);
       setTodos([]);
+      if (next !== null) void loadTodosFor(next);
     }
 
     try {
       // `close_tab` devolve o que apagou — é com isso que o desfazer repõe aba e
       // tarefas com os ids e `created_at` originais.
       const closed = await closeTab(id);
-      if (wasActive && next !== null) {
+      if (wasActive && next !== null && activeTabRef.current === next) {
         void setActiveTab(next).catch((err: unknown) =>
           fail(err, "error.tabRemember"),
         );
-        void loadTodosFor(next);
         focusDraft();
       }
       offerUndo(closedTabText(closed), async () => {
@@ -1852,9 +1987,13 @@ function App() {
         focusDraft();
       });
     } catch (err) {
-      setTabs(beforeTabs);
-      setActiveTabId(beforeActive);
-      setTodos(beforeTodos);
+      setTabs((prev) => prev.some((tab) => tab.id === id)
+        ? prev : [...prev, closing].sort(byCreatedAt));
+      if (wasActive && (activeTabRef.current === next || activeTabRef.current === id)) {
+        setActiveTabId(id);
+        setTodos([]);
+        void loadTodosFor(id);
+      }
       fail(err, "error.tabClose");
     }
   }
@@ -1894,12 +2033,30 @@ function App() {
         const id = row.dataset.todoId;
         // Linha otimista ainda não existe no backend: apagá-la seria pedir a
         // remoção de um id que ele não conhece.
-        if (id === undefined || id.startsWith(OPTIMISTIC_PREFIX)) return;
+        if (id === undefined || busy.has(id) || id.startsWith(OPTIMISTIC_PREFIX)) return;
         e.preventDefault();
         handleDelete(id);
         return;
       }
 
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const group = listRef.current?.querySelector<HTMLButtonElement>("[data-completed-toggle]");
+      if (target === group) {
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          if (pending) focusRowAt(pending - 1);
+          else focusDraft();
+        } else if (e.key === "ArrowDown" && !collapsed) {
+          e.preventDefault();
+          focusRowAt(pending);
+        }
+        return;
+      }
+      if (row && (e.key === "Home" || e.key === "End")) {
+        e.preventDefault();
+        focusRowAt(e.key === "Home" ? 0 : Infinity);
+        return;
+      }
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       if (!row) return;
 
@@ -1915,9 +2072,13 @@ function App() {
         focusDraft();
         return;
       }
+      if (collapsed && group && atual === rows.length - 1 && e.key === "ArrowDown") {
+        group.focus();
+        return;
+      }
       focusRowAt(atual + (e.key === "ArrowDown" ? 1 : -1));
     },
-    [focusDraft, focusRowAt, handleDelete],
+    [focusDraft, focusRowAt, handleDelete, busy, pending, collapsed],
   );
 
   /**
@@ -1949,7 +2110,7 @@ function App() {
       // configuração — e as duas coisas enquanto a pessoa está dizendo qual
       // combinação quer. O painel também para a propagação enquanto captura; isto é
       // a outra metade, para os instantes em que ele está aberto e não capturando.
-      if (settingsOpen) return;
+      if (panelOpen) return;
       if (tabs.length === 0) return;
       // Menu de contexto aberto: `⌘W` fecharia uma aba e `⌘1` trocaria de tela
       // por baixo do menu — teclado é dele enquanto ele está de pé (Adendo 13).
@@ -2026,7 +2187,7 @@ function App() {
     // dependências é enxuta por decisão, a mesma que dispensou biblioteca de i18n).
     // Uma diretiva que aponta para uma ferramenta ausente promete uma verificação que
     // ninguém faz, e o que ela guardava de útil era o motivo, que agora está escrito.
-  }, [tabs, activeTabId, todos, editing, editingTab, settingsOpen, whatsNew]);
+  }, [tabs, activeTabId, todos, editing, editingTab, panelOpen, whatsNew]);
 
   /**
    * Quantos caracteres ainda cabem no campo. Ver `DRAFT_COUNTER_AT`.
@@ -2037,13 +2198,29 @@ function App() {
    */
   const draftLeft = TITLE_MAX_LENGTH - lengthOf(draft);
 
+  function backToMenu() {
+    setSection(null);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-page="${section}"]`)?.focus());
+  }
+
+  function openTask(item: Todo) {
+    setNotice(null);
+    setPanel(null);
+    setSearchOpen(false);
+    setSearchQuery("");
+    if (item.done) setLayout(prev => ({ ...prev, collapsed: prev.collapsed.filter(id => id !== item.tab_id) }));
+    revealRef.current = item.id;
+    handleSelectTab(item.tab_id);
+    if (activeTabId === item.tab_id) void loadTodosFor(item.tab_id);
+  }
+
   return (
     // A janela é transparent e sem decoração: este Card É a superfície visível
     // do app — dele saem os cantos, a borda e o fundo. `gap-0 py-0` zeram o
     // espaçamento padrão do Card, que é largo demais para 360x480.
     //
     // **`ring-0` e nenhuma sombra, porque nada desenhado para FORA daqui existe.**
-    // O `#root` mede exatamente os 360x480 da janela e tem `overflow: hidden` (ver
+    // O `#root` acompanha o tamanho da janela e tem `overflow: hidden` (ver
     // `index.css`), e este cartão o preenche inteiro: qualquer `box-shadow` outset
     // — a sombra `lg` que estava aqui, o `ring-1` que o primitivo `Card` traz — é
     // recortado por completo antes de chegar à tela. Não eram efeitos discretos,
@@ -2055,17 +2232,22 @@ function App() {
     // é lá que a borda de 1px abaixo é a única separação garantida — o motivo de ela
     // não poder sumir. Uma sombra de verdade aqui exigiria a janela ser maior que o
     // cartão, o que custaria os 360x480 que são o orçamento inteiro do layout.
-    <Card className="h-full gap-0 overflow-hidden rounded-xl border border-border py-0 ring-0">
+    <Card data-round={layout.round} data-compact={layout.compact} className="app-frame relative h-full gap-0 overflow-hidden rounded-xl border border-border py-0 ring-0">
       <header
         data-tauri-drag-region
         onMouseDown={startDrag}
         className="flex h-10 shrink-0 items-center gap-2 px-3"
       >
+        {panel === "settings" && section && (
+          <Button autoFocus variant="ghost" size="icon-xs" aria-label={t("prefs.back")} onClick={backToMenu}>
+            <ChevronLeft className="size-4" />
+          </Button>
+        )}
         <span
           data-tauri-drag-region
           className="text-body font-semibold tracking-tight"
         >
-          NoCom
+          {panel === "overview" ? t("view.all") : panelOpen ? section ? t(`prefs.${section}`) : t("shortcut.open") : "NoCom"}
         </span>
         {/* `aria-hidden`, e não um `aria-label` num `span`: a ARIA não permite nome
             acessível em elemento genérico, e o que várias tecnologias assistivas
@@ -2076,45 +2258,51 @@ function App() {
         <span
           data-tauri-drag-region
           aria-hidden="true"
-          className="rounded-full bg-muted px-1.5 py-0.5 text-micro leading-none tabular-nums text-muted-foreground"
+          hidden={panelOpen || tabs.length > 1}
+          className="min-w-5 rounded-full bg-muted px-1.5 text-center text-micro leading-4 font-medium tabular-nums text-muted-foreground"
         >
-          {pending}
+          {summary.pending}
         </span>
         {/* Todo o espaço livre daqui até os botões é área de arrasto. */}
-        <div data-tauri-drag-region className="flex-1" />
-        {/* **O único controle de configuração do app**, e ele existe por um motivo
-            só: um atalho global disputa teclas com o sistema inteiro do usuário, e
-            quem sabe o que já está ocupado na máquina dele é ele (Adendo 9). Fica no
-            cabeçalho, ao lado do botão de esconder, porque é o mesmo assunto — as
-            duas teclas que fazem a janela ir e voltar.
-
-            `aria-expanded` porque ele é um alternador de vista, e não um botão que
-            leva para outro lugar: o leitor de tela precisa dizer se o painel está
-            aberto. O `ghost` do `Button` já pinta `muted` nesse estado. */}
+        <div data-tauri-drag-region className="header-hints min-w-0 flex-1" aria-hidden>
+          {!panelOpen && <>
+            <span className="hint-overview">{t("view.all")}</span>
+            <span className="hint-search">{t("search.open")} <kbd>{isMac() ? "⌘F" : "Ctrl+F"}</kbd></span>
+            <span className="hint-settings">{t("shortcut.open")}</span>
+            <span className="hint-hide">{t("window.hide")}</span>
+          </>}
+        </div>
+        {!panelOpen && (
+          <Button type="button" variant="ghost" size="icon-xs"
+            data-hint="overview" aria-label={t("view.all")} title={t("view.all")}
+            onClick={() => setPanel("overview")}>
+            <Layers className="size-3.5" />
+          </Button>
+        )}
         <Button
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label={t("search.open")}
+          data-hint="search" aria-label={t("search.open")}
           aria-expanded={searchOpen}
           title={t("search.openWithShortcut", {
             shortcut: isMac() ? "⌘F" : "Ctrl+F",
           })}
           onClick={handleToggleSearch}
-          className={searchOpen ? "bg-muted text-foreground" : undefined}
+          className={panelOpen ? "hidden" : undefined}
         >
-          <Search />
+          <Search className="size-3.5" />
         </Button>
         <Button
           type="button"
           variant="ghost"
-          size="icon-xs"
-          aria-label={t("shortcut.open")}
-          aria-expanded={settingsOpen}
-          title={t("shortcut.open")}
-          onClick={handleToggleSettings}
+          size={panelOpen ? "xs" : "icon-xs"}
+          data-hint="settings" aria-label={panelOpen ? t("shortcut.done") : t("shortcut.open")}
+          aria-expanded={panelOpen}
+          title={panelOpen ? t("shortcut.done") : t("shortcut.open")}
+          onClick={panelOpen ? () => setPanel(null) : openSettings}
         >
-          <Settings />
+          {panelOpen ? t("shortcut.done") : <Settings className="size-3.5" />}
         </Button>
         <Button
           type="button"
@@ -2125,7 +2313,7 @@ function App() {
           // que na verdade só desaparece — numa janela sem decoração e fora da
           // barra de tarefas, "fechei e não sei voltar" é o pior desfecho que
           // existe aqui. O `title` abaixo continua ensinando a via de volta.
-          aria-label={t("window.hide")}
+          data-hint="hide" aria-label={t("window.hide")}
           // A dica vive aqui porque é aqui que ela importa: a pessoa está
           // prestes a esconder a janela e precisa saber como trazê-la de volta.
           // O `aria-label` continua descrevendo só a ação.
@@ -2134,19 +2322,24 @@ function App() {
             void hideWindow().catch((err: unknown) => fail(err, "error.hide"))
           }
         >
-          <X />
+          <X className="size-3.5" />
         </Button>
       </header>
 
       <TabStrip
         tabs={tabs}
-        counts={counts}
+        onReorder={(from, to) => setLayout((prev) => ({
+          ...prev, tabs: move(tabs.map((tab) => tab.id), from, to),
+        }))}
+        onReset={manual && activeTabId ? () => setLayout((prev) => {
+          const orders = { ...prev.orders };
+          delete orders[activeTabId];
+          return { ...prev, orders };
+        }) : undefined}
+        counts={activeTabId && !loading ? { ...counts, [activeTabId]: pending } : counts}
         activeTabId={activeTabId}
         editingTabId={editingTab}
-        // A mesma regra do `inert` do campo, dois blocos abaixo: com o painel
-        // aberto a lista não está na tela, e agir sobre abas ali dispararia undo
-        // e aviso sobre conteúdo invisível.
-        inert={settingsOpen}
+        hidden={panelOpen}
         onSelect={handleSelectTab}
         onCreate={() => void handleCreateTab()}
         onClose={(id) => void handleCloseTab(id)}
@@ -2160,19 +2353,8 @@ function App() {
           propósito — as duas dizem "onde estou" — e este respiro é o que separa
           o cromo da AÇÃO. Antes eram 3px entre o chip e o campo, e como os dois
           desenham anel de foco 2px para fora, os anéis chegavam a se sobrepor. */}
-      {/* `inert` com o painel do atalho aberto. A Regra da Vista que Troca em Vez de
-          Empilhar diz que a vista aberta é a camada de fora do teclado, e só metade
-          disso estava valendo: as teclas de aba eram desligadas, mas este campo
-          continuava alcançável por `Tab` — dava para acrescentar uma tarefa numa
-          lista que não está na tela, e só o contador mudava.
-
-          `inert` na banda e não `disabled` no campo: um campo desabilitado ganharia
-          `opacity-50` e viraria uma mancha apagada no topo da janela toda vez que o
-          painel abrisse. O `inert` tira da tabulação e da árvore de acessibilidade
-          sem pintar nada — é o mesmo recurso que a faixa de aviso usa quando está
-          fechada. A banda não tem região de arrasto, então nada de mover a janela se
-          perde aqui. */}
-      <div inert={settingsOpen} className="relative shrink-0 px-3 py-2">
+      {/* Manter o campo montado preserva o rascunho ao abrir as configurações. */}
+      <div hidden={panelOpen} className="relative shrink-0 px-3 py-2">
         <Input
           ref={draftRef}
           value={draft}
@@ -2230,13 +2412,13 @@ function App() {
           // embaralhar pontuação e números na direção da interface.
           dir="auto"
           autoFocus
-          className={[
-            "h-8 text-body",
-            // O recuo à direita só existe quando o contador existe: fora dos
-            // últimos 20 caracteres o campo é o de sempre.
-            draftLeft <= DRAFT_COUNTER_AT ? "pr-8" : "",
-          ].join(" ")}
+          className={`capture h-9 text-body ${draftLeft <= DRAFT_COUNTER_AT ? "pr-16" : "pr-9"}`}
         />
+        <button type="button" className="capture-submit" aria-label={t("look.add")}
+          title={t("look.add")} disabled={!draft.trim() || activeTabId === null}
+          onClick={() => { focusDraft(); void handleAdd(); }}>
+          <CornerDownLeft className="size-3.5" aria-hidden="true" />
+        </button>
         {/* O contador aparece nos últimos 20 e chega a zero exatamente quando o
             campo para de aceitar — agora contando pontos de código, a mesma
             régua do corte no `onChange` e do backend (Adendo 12).
@@ -2248,12 +2430,24 @@ function App() {
         {draftLeft <= DRAFT_COUNTER_AT && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 right-5 -translate-y-1/2 text-micro tabular-nums text-muted-foreground"
+            className="pointer-events-none absolute top-1/2 right-12 -translate-y-1/2 text-micro tabular-nums text-muted-foreground"
           >
             {draftLeft}
           </span>
         )}
       </div>
+
+      {!panelOpen && waiting > 0 && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          className="mx-3 mb-1 self-start"
+          onClick={() => { cycle(); focusDraft(); }}
+        >
+          {t("draft.recover", { n: waiting })}
+        </Button>
+      )}
 
       {/* Busca local. Mesma técnica da faixa de aviso: `grid-rows` anima a altura
           e `opacity` o aparecimento, sem altura permanente — fechada mede 0, aberta
@@ -2262,8 +2456,8 @@ function App() {
           as duas são passageiras e somam quando as duas estão abertas, que é o
           comportamento que o usuário espera (a lista encolhe o mínimo necessário). */}
       <div
-        data-open={searchOpen ? "true" : undefined}
-        inert={!searchOpen || settingsOpen}
+        data-open={searchOpen && !panelOpen ? "true" : undefined}
+        inert={!searchOpen || panelOpen}
         className={[
           "grid shrink-0 grid-rows-[0fr] opacity-0 ease-settle",
           "transition-[grid-template-rows,opacity] duration-150",
@@ -2292,8 +2486,9 @@ function App() {
                 placeholder={t("search.placeholder")}
                 aria-label={t("search.label")}
                 dir="auto"
-                className="h-8 pr-8 text-body"
+                className="h-8 pr-8 pl-8 text-body"
               />
+              <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
               {searchQuery !== "" && (
                 <button
                   type="button"
@@ -2307,15 +2502,12 @@ function App() {
             </div>
             {/* Contador: só com busca ativa, para não virar mobília quando a banda
                 está aberta mas vazia. */}
-            {isSearching && (
+            {searchReady && (
               <span
                 aria-live="polite"
                 className="shrink-0 text-micro tabular-nums text-muted-foreground"
               >
-                {t("search.count", {
-                  n: filtered.length,
-                  total: todos.length,
-                })}
+                {t("search.count", { n: resultCount })}
               </span>
             )}
             <Button
@@ -2326,7 +2518,7 @@ function App() {
               title={t("notice.dismiss")}
               onClick={handleCloseSearch}
             >
-              <X />
+              <X className="size-3.5" />
             </Button>
           </div>
         </div>
@@ -2349,6 +2541,7 @@ function App() {
       <div
         data-open={notice !== null ? "true" : undefined}
         inert={notice === null}
+        aria-hidden={notice === null}
         className={[
           "grid shrink-0 grid-rows-[0fr] opacity-0 ease-settle",
           // 200ms para entrar, 150ms para sair: a duração é sempre a do estado
@@ -2370,10 +2563,11 @@ function App() {
               // idêntico, e é ele que zera o estado do "Detalhes".
               <NoticeMessage
                 key={shownNotice.id}
+                active={notice !== null && windowFocused}
                 notice={shownNotice}
                 undoing={undoing}
                 onUndo={(run) => void handleUndo(run)}
-                onDismiss={() => setNotice(null)}
+                onDismiss={dismissNotice}
               />
             )}
           </div>
@@ -2395,7 +2589,27 @@ function App() {
             beirada desse realce. A lista inteira andou 4px; a linha, por dentro,
             está igual. */}
         <div ref={listBoxRef} className="px-1 py-1.5">
-          {settingsOpen && shortcut === null ? (
+          {panel === "overview" ? (
+            <Overview tabs={tabs} today={today} dayFirst={dayFirst} layout={layout}
+              onOpen={openTask}
+            />
+          ) : panelOpen && !section ? (
+            <SettingsMenu open={setSection} />
+          ) : panelOpen && section === "general" ? (
+            <GeneralSettings />
+          ) : panelOpen && section === "appearance" ? (
+            <div className="px-2 py-1.5">
+              <Appearance compact={layout.compact} round={layout.round}
+                onRound={() => setLayout(prev => ({ ...prev, round: !prev.round }))}
+                onCompact={() => setLayout(prev => ({ ...prev, compact: !prev.compact }))} />
+            </div>
+          ) : panelOpen && section === "notifications" ? (
+            <Notifications tabs={tabs} open={openTask} />
+          ) : panelOpen && section === "data" ? (
+            <DataSettings onImported={() => void handleImported()} />
+          ) : panelOpen && section === "about" ? (
+            <div className="px-2 py-1.5"><UpdateCheck /></div>
+          ) : panelOpen && shortcut === null ? (
             // Aberto antes de a combinação chegar (a leitura da carga inicial falhou
             // e está sendo refeita): desenhar o painel sem saber qual é a tecla atual
             // mostraria um campo vazio no lugar dela.
@@ -2405,41 +2619,33 @@ function App() {
             >
               {t("list.loading")}
             </p>
-          ) : settingsOpen && shortcut !== null ? (
+          ) : panelOpen && shortcut !== null ? (
             // O painel ocupa o lugar da lista, como os estados vazios.
-            <ShortcutSettings
-              shortcut={shortcut}
-              onChange={setShortcut}
-              // A importação muda abas e lista por baixo do painel aberto; isto
-              // relê as duas do backend (Adendo 13).
-              onImported={() => void handleImported()}
-              // Só fecha. O cursor volta para o campo no efeito que observa
-              // `settingsOpen` cair — as três saídas do painel passam por lá.
-              onClose={() => setSettingsOpen(false)}
-            />
+            <ShortcutSettings shortcut={shortcut} onChange={setShortcut} />
           ) : loading ? (
             // Carga curta não diz nada: a área fica em branco por 140ms, que se lê
             // como instantâneo, e o texto só entra se houver espera de verdade. Ver
             // `LOADING_DELAY_MS`. O estado vazio NÃO serve de espera — ele diria
             // "Nada por aqui" sobre uma lista que está a caminho.
             loadingVisible && (
-              <p
-                role="status"
-                className="px-2 py-6 text-center text-xs text-muted-foreground"
-              >
-                {t("list.loading")}
-              </p>
+              <div role="status" className="loading-list px-2 py-1">
+                <span className="sr-only">{t("list.loading")}</span>
+                {[58, 74, 42].map(width => (
+                  <div key={width} aria-hidden className="flex h-9 items-center gap-2">
+                    <span className="size-4 rounded-md border" />
+                    <span className="h-2 rounded-full bg-muted" style={{ width: width + "%" }} />
+                  </div>
+                ))}
+              </div>
             )
           ) : isSearching ? (
             <>
-              {filtered.length === 0 ? (
-                <p
-                  role="status"
-                  className="arrive px-2 py-6 text-center text-xs text-muted-foreground"
-                >
-                  {t("search.noResults", { query: searchQuery.trim() })}
-                </p>
-              ) : (
+              {searchReady && resultCount === 0 && (
+                <EmptyState icon={SearchX} title={t("search.noResults", { query: searchQuery.trim() })}>
+                  {t("look.searchHint")}
+                </EmptyState>
+              )}
+              {filtered.length > 0 && (
                 <ul
                   ref={listRef}
                   onKeyDown={handleListKeys}
@@ -2449,10 +2655,12 @@ function App() {
                     <TodoRow
                       key={todo.id}
                       todo={todo}
+                      pinned={pins.has(todo.id)}
+                      onPin={togglePin}
                       tabs={tabs}
                       today={today}
                       dayFirst={dayFirst}
-                      pending={todo.id.startsWith(OPTIMISTIC_PREFIX)}
+                      pending={busy.has(todo.id) || todo.id.startsWith(OPTIMISTIC_PREFIX)}
                       editing={editing === todo.id}
                       onToggle={handleToggle}
                       onDelete={handleDelete}
@@ -2468,7 +2676,7 @@ function App() {
                 </ul>
               )}
               {otherFiltered.length > 0 && (
-                <div className="arrive mt-3 border-t border-border pt-2">
+                <div className={filtered.length ? "arrive mt-3 border-t pt-2" : "arrive pt-1"}>
                   <p className="px-2 text-micro text-muted-foreground">
                     {t("search.otherHint", { n: otherFiltered.length })}
                   </p>
@@ -2493,12 +2701,12 @@ function App() {
                               // Mantém a busca aberta e foca para refinar.
                               requestAnimationFrame(() => searchRef.current?.select());
                             }}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <span
                               dir="auto"
                               title={todo.title}
-                              className="min-w-0 flex-1 truncate text-body text-muted-foreground"
+                              className="min-w-0 flex-1 truncate text-body text-foreground"
                             >
                               {todo.title}
                             </span>
@@ -2508,14 +2716,7 @@ function App() {
                             >
                               {nome}
                             </span>
-                            {/* Decorativo: a ação já está no `title`/nome do
-                                botão, e um "→" anunciado seria ruído. */}
-                            <span
-                              aria-hidden="true"
-                              className="shrink-0 text-xs text-muted-foreground"
-                            >
-                              →
-                            </span>
+                            <ArrowRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
                           </button>
                         </li>
                       );
@@ -2571,44 +2772,73 @@ function App() {
             />
           ) : (
             <ul
+              {...reorderRows}
               ref={listRef}
               onKeyDown={handleListKeys}
-              className="flex flex-col gap-0.5"
+              className="relative flex flex-col gap-0.5"
             >
-              {visible.map((todo) => (
-                <TodoRow
-                  key={todo.id}
-                  todo={todo}
-                  tabs={tabs}
-                  today={today}
-                  dayFirst={dayFirst}
-                  pending={todo.id.startsWith(OPTIMISTIC_PREFIX)}
-                  editing={editing === todo.id}
-                  onToggle={handleToggle}
-                  onDelete={handleDelete}
-                  onStartEdit={setEditingId}
-                  onCancelEdit={handleCancelEdit}
-                  onRename={handleRename}
-                  onMove={handleMove}
-                  onSetRepeat={handleSetRepeat}
-                  onSetReminder={handleSetReminder}
-                  onOpenLink={handleOpenLink}
-                />
+              {visible.map((todo, index) => (
+                <Fragment key={todo.id}>
+                  {index === 0 && !todo.done && pins.has(todo.id) && (
+                    <li className="px-2 py-1 text-xs font-medium text-muted-foreground">{t("prefs.pinned")}</li>
+                  )}
+                  {index === pending && completed > 0 && (
+                    <li data-flip-divider="" className={pending ? "mt-1 border-t pt-1" : undefined}>
+                      <button data-completed-toggle="" aria-expanded={!collapsed}
+                        className="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                        onClick={() => activeTabId && setLayout(prev => ({ ...prev,
+                          collapsed: collapsed ? prev.collapsed.filter(id => id !== activeTabId) : [...prev.collapsed, activeTabId],
+                        }))}>
+                        <ChevronDown className="size-3" />
+                        {t("prefs.done")} <span className="tabular-nums">{completed}</span>
+                      </button>
+                    </li>
+                  )}
+                  {(!todo.done || !collapsed || exits.has(todo.id)) && <TodoRow
+                    exitTop={collapsed && todo.done ? exits.get(todo.id) : undefined}
+                    todo={todo}
+                    pinned={pins.has(todo.id)}
+                    onPin={togglePin}
+                    sortable={!exits.has(todo.id)}
+                    tabs={tabs}
+                    today={today}
+                    dayFirst={dayFirst}
+                    pending={busy.has(todo.id) || todo.id.startsWith(OPTIMISTIC_PREFIX)}
+                    editing={editing === todo.id}
+                    onToggle={handleToggle}
+                    onDelete={handleDelete}
+                    onStartEdit={setEditingId}
+                    onCancelEdit={handleCancelEdit}
+                    onRename={handleRename}
+                    onMove={handleMove}
+                    onSetRepeat={handleSetRepeat}
+                    onSetReminder={handleSetReminder}
+                    onOpenLink={handleOpenLink}
+                  />}
+                </Fragment>
               ))}
+              {allDone && collapsed && (
+                <li aria-hidden className="empty-state arrive flex flex-col items-center gap-2 text-center">
+                  <CircleCheck className="size-8 text-muted-foreground" strokeWidth={1.4} />
+                  <span className="text-body font-medium">{t("footer.allDone")}</span>
+                  <span className="text-xs text-muted-foreground">{t("footer.progress", { done: completed, total: todos.length })}</span>
+                </li>
+              )}
             </ul>
           )}
         </div>
       </ScrollArea>
 
-      <Separator />
+      {!panelOpen && <Separator />}
 
       <footer
         data-tauri-drag-region
         onMouseDown={startDrag}
-        className="flex shrink-0 items-center justify-between gap-2 px-3 py-2"
+        className={panelOpen ? "hidden" : "flex shrink-0 items-center justify-between gap-2 px-3 py-2"}
       >
         {/* "0 pendentes" é a leitura mais fria possível de uma coisa boa. Mesma
             frase do tooltip do tray, para o app falar uma língua só. */}
+        <TaskProgress done={summary.total - summary.pending} total={summary.total} />
         {/* Região viva, e é a única do app que fala do ESTADO da lista em vez de
             um aviso passageiro. Marcar, acrescentar e limpar não têm confirmação
             sonora nenhuma; aqui elas ganham uma, na frase por extenso que o app já
@@ -2622,36 +2852,37 @@ function App() {
           // encosta na largura que o botão ao lado deixa. A Regra do Texto que
           // Não Vaza pede truncamento declarado com o texto inteiro no `title`;
           // o leitor de tela recebe a frase completa de qualquer forma.
-          title={allDone && shortcutActive ? t("footer.allDoneHint", { shortcut: shortcutLabel }) : undefined}
-          className="min-w-0 truncate text-xs tabular-nums text-muted-foreground"
+          title={finished && shortcutActive ? t("footer.allDoneHint", { shortcut: shortcutLabel }) : undefined}
+          className="min-w-0 flex-1 truncate text-xs tabular-nums text-muted-foreground"
         >
           {/* Em dia, o rodapé pendura o atalho na frase (Adendo 12): é o único
               lugar permanente onde a combinação fica legível depois que a faixa
               dos 6 segundos passou, e custa zero de altura numa região viva que
               já existia. Nunca com o atalho morto — seria anunciá-lo como vivo. */}
-          {allDone
+          {finished
             ? shortcutActive
               ? t("footer.allDoneHint", { shortcut: shortcutLabel })
               : t("footer.allDone")
-            : t("pending.count", { n: pending })}
+            : t("pending.count", { n: summary.pending })}
         </span>
         <Button
           type="button"
           variant="ghost"
           size="xs"
           onClick={() => void handleClearCompleted()}
-          // Desabilitado também com o painel aberto, pela mesma razão do `inert` no
-          // campo: limpar concluídas com a lista fora da tela apagaria linhas que
-          // ninguém está vendo. Aqui é `disabled` e não `inert` no rodapé inteiro,
-          // porque o rodapé é região de arrasto da janela e carrega a região viva do
-          // contador — `inert` levaria as duas junto, e mover a janela deixaria de
-          // funcionar por metade da tela enquanto o painel estivesse aberto.
-          disabled={clearable === 0 || settingsOpen}
+          disabled={clearable === 0 || panelOpen || busy.size > 0}
           className="text-xs"
         >
           {t("footer.clearCompleted")}
         </Button>
       </footer>
+      <span className="resize-grip" aria-hidden="true"
+        onMouseDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          void getCurrentWindow().startResizeDragging("SouthEast")
+            .catch((err) => fail(err, "look.resizeError"));
+        }} />
     </Card>
   );
 }

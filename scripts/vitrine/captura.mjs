@@ -733,7 +733,8 @@ try {
     )
   }
 
-  writeFileSync(join(SAIDA_ESPECIME, 'janela.css'), `${css}\n`)
+  // O Chromium serializa alguns @keyframes com espaços antes da quebra.
+  writeFileSync(join(SAIDA_ESPECIME, 'janela.css'), `${css.replace(/[ \t]+$/gm, '')}\n`)
   writeFileSync(join(SAIDA_ESPECIME, 'janela.propriedades.css'), `${propriedades}\n`)
   writeFileSync(join(SAIDA_ESPECIME, 'cotas.json'), `${JSON.stringify(cotas, null, 2)}\n`)
   /* A impressão do `src/` que este espécime retrata. `scripts/site.mjs` a confere

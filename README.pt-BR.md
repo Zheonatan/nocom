@@ -250,6 +250,39 @@ mesma cor da de amanhã — a cor marca coincidência, não atraso. Não é praz
 Todo gesto destrutivo — remover tarefa, fechar aba, limpar concluídas — pode ser
 desfeito na hora. Nunca há caixa de confirmação no caminho.
 
+### Organização e histórico
+
+- Arraste abas e tarefas para mudar a ordem. Com foco na aba, use **Alt + ←/→**.
+  Com foco na tarefa, use **Alt + ↑/↓**. No Mac, Alt é Option.
+- A primeira mudança de posição ativa a ordem manual daquela aba. Use o botão de
+  ordenação ao lado de **+** para voltar à ordem automática por data. A busca
+  mantém a ordem da aba e desativa o arrasto de tarefas.
+- No menu de contexto da tarefa, escolha **Fixar no topo** ou use **Alt + P**.
+  Arraste dentro de cada grupo de fixadas, demais pendentes ou concluídas.
+- Solte uma tarefa sobre outra aba para transferi-la. Use **Esc** durante o
+  arraste para cancelar ou **Desfazer** depois de soltar. A lista rola nas bordas.
+- A barra sob **Desfazer** mostra o tempo restante. Passe o mouse sobre o
+  aviso ou leve o foco até ele para pausar a contagem. Os detalhes de um erro
+  permanecem abertos até você fechá-los.
+- O anel no rodapé mostra a proporção de tarefas concluídas da aba atual.
+  Com uma tarefa em foco, use **Home** e **End** para ir à primeira ou à
+  última tarefa visível.
+- O número em cada aba indica as pendências. Clique em **Concluídas** para
+  recolher ou expandir esse grupo. Cada aba lembra sua escolha.
+- **Configurações → Notificações** reúne os lembretes futuros de todas as abas.
+  Selecione um lembrete para abrir a tarefa.
+- Em **Configurações → Aparência**, escolha caixas de seleção circulares.
+  Ative **Modo compacto** para reduzir o espaço entre linhas.
+  O dispositivo guarda a ordem, as fixações e a densidade fora do arquivo exportado.
+- O ícone de camadas abre **Todas as abas**. Selecione uma pendência para ir até ela.
+  Em **Histórico**, clique em **Reabrir** para devolver a tarefa às pendências.
+
+**Limpar concluídas** guarda até 200 tarefas limpas, além das concluídas ainda
+nas listas. O histórico acompanha as exportações e os backups. Se a aba de origem
+foi fechada, a tarefa reabre na aba ativa. A remoção individual pelo **×** não
+adiciona itens ao histórico. Tarefas limpas antes desta versão não são recuperadas
+automaticamente.
+
 ## O que ele não é
 
 Um não-objetivo é tão parte do produto quanto uma funcionalidade. O NoCom
@@ -268,13 +301,25 @@ para poder comparar depois.
 
 ## Suas tarefas ficam com você
 
-Tudo em um arquivo de texto simples no seu computador, que nunca sai dele:
+O arquivo principal fica no seu computador.
 
 | Sistema | Onde |
 | --- | --- |
 | macOS | `~/Library/Application Support/com.nocom.app/todos.json` |
 | Windows | `%APPDATA%\com.nocom.app\todos.json` |
 | Linux | `~/.local/share/com.nocom.app/todos.json` |
+
+O NoCom guarda até **sete versões locais** em JSON na pasta `backups` ao lado de
+`todos.json`. Uma alteração salva de tarefas ou abas gera uma cópia. Trocar a
+aba ativa não gera outra. Para recuperar uma exclusão, abra **Configurações →
+Dados e backups → Backups…** e escolha uma cópia anterior. O número maior indica a mais recente.
+A importação acrescenta itens ausentes e não sobrescreve os que têm o mesmo ID.
+As cópias podem conter tarefas apagadas. Para se proteger de perda do disco,
+use **Exportar…** e guarde o arquivo em outro dispositivo.
+
+Cada aba mantém seus rascunhos na memória até o encerramento do app. Se o
+salvamento falhar enquanto você escreve, use **Alternar rascunho** para acessar
+os textos pendentes. Os rascunhos não entram nos backups.
 
 Sem telemetria e sem conta. A **única** requisição de rede que o app faz é a
 verificação de atualização, e ela sai de um clique seu dentro da engrenagem —
@@ -283,8 +328,14 @@ clique, nada sai desta máquina.
 
 Para levar suas tarefas para outra máquina, copie esse arquivo.
 
-O idioma (português ou inglês) e o tema claro/escuro seguem o seu sistema — não
-há seletor para nenhum dos dois.
+### Aparência e tamanho
+
+Em **Configurações → Aparência**, escolha **Sistema**, **Claro** ou **Escuro**.
+A opção Sistema acompanha as mudanças do computador. O idioma continua automático.
+A janela abre com 360 × 480 por padrão. Escolha uma das três medidas ou arraste
+o canto inferior direito para ajustar livremente. O NoCom lembra o tamanho
+e a posição, separados das tarefas. As animações respeitam a preferência
+de movimento reduzido do sistema.
 
 ## Para desenvolvedores
 

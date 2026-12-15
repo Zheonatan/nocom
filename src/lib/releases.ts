@@ -38,6 +38,28 @@ export type Release = {
  */
 export const RELEASES: readonly Release[] = [
   {
+    version: "0.8.0",
+    date: "2026-12-15",
+    copy: {
+      "pt-BR": {
+        headline: "Organize as tarefas do seu jeito.",
+        items: [
+          "Fixe tarefas, arraste para reordenar ou solte sobre outra aba para mover.",
+          "Abra Todas as abas para ver as pendências e recuperar tarefas pelo Histórico.",
+          "Em Configurações, ajuste a aparência, consulte lembretes e acesse os backups.",
+        ],
+      },
+      en: {
+        headline: "Organize tasks your way.",
+        items: [
+          "Pin tasks, drag to reorder, or drop on another tab to move them.",
+          "Open All tabs to review pending tasks and restore cleared items from History.",
+          "In Settings, customize the appearance, check reminders and access backups.",
+        ],
+      },
+    },
+  },
+  {
     version: "0.7.0",
     date: "2026-10-14",
     copy: {

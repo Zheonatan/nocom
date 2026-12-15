@@ -15,6 +15,7 @@ npm install
 npm run tauri dev      # desenvolvimento
 npm run tauri build    # instaladores para a plataforma atual
 npm test               # testes do frontend (node --test, sem dependência extra)
+npm run test:ui        # Chrome local ou CHROME=/caminho/para/chromium, dados da vitrine
 cd src-tauri && cargo test   # testes do backend
 
 npm run marca          # regera os ícones a partir de assets/marca/nocom.svg
@@ -54,7 +55,7 @@ no [`CHANGELOG.md`](CHANGELOG.md).
 npm run publicar -- 0.7.0
 ```
 
-Ele sobe o número nos sete arquivos que o citam (`package.json`, `Cargo.toml`,
+Ele sobe o número nos oito arquivos que o citam (`package.json`, `package-lock.json`, `Cargo.toml`,
 `Cargo.lock`, `tauri.conf.json`, os links de download dos dois READMEs e os
 exemplos deste documento) e regera o `site/`, porque o HTML da landing page é
 estático e embute a versão nos links de download — subir o manifesto sozinho não
@@ -125,3 +126,10 @@ em dois secrets do repositório, `TAURI_SIGNING_PRIVATE_KEY` e
 Guarde a privada fora da máquina. **Perdê-la significa que ninguém que já
 instalou volta a atualizar de dentro do app** — trocar o `pubkey` obriga todo
 mundo a reinstalar na mão uma última vez.
+
+### Verificação da interface no WebKit
+
+Após instalar as dependências, rode `npx playwright-core install webkit` e
+`NOCOM_WEBKIT=1 npm run test:ui` no macOS. Os testes usam o IPC simulado da
+vitrine. Para aceitar o arrasto de elementos HTML no Windows, a janela Tauri
+deixa o tratamento de arrasto para a webview (`dragDropEnabled: false`).

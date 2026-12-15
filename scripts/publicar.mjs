@@ -5,7 +5,7 @@
 //   npm run publicar -- 0.4.0 --sem-push  para antes de empurrar, para conferir
 //
 // **Por que um script, e não `git tag && git push`.** O número da versão vive em
-// sete arquivos: `package.json`, `Cargo.toml`, `Cargo.lock`, `tauri.conf.json`,
+// oito arquivos: `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock`, `tauri.conf.json`,
 // os links de download dos dois READMEs e os exemplos do `DEVELOPMENT.md`.
 // Esquecer um não quebra o build —
 // quebra em silêncio, semanas depois: o README oferecendo um arquivo que a
@@ -43,6 +43,12 @@ function regras(antiga) {
       // Só a versão do pacote raiz: a de dependência mora dentro de "dependencies".
       busca: /^(  "version": ")[^"]+(")/m,
       vezes: 1,
+    },
+    {
+      arquivo: 'package-lock.json',
+      // O pacote raiz aparece no cabeçalho e em packages[""].
+      busca: new RegExp('(?<="name": "nocom",\\n {2,6}"version": ")' + escapar(antiga) + '(?=")', 'g'),
+      vezes: 2,
     },
     {
       arquivo: 'src-tauri/tauri.conf.json',

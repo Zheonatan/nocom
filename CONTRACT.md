@@ -2589,3 +2589,36 @@ PRODUCT.md (a recorrência não ordena) ficando literal.
   cancelar um lembrete herdado.
 - Nada disto muda o modelo de dados: nenhum campo novo em `Todo`, nenhum comando
   novo, e a data continua sendo lida do título a cada renderização.
+
+# Adendo 19 — organização e histórico (2026-12-15)
+
+A ordem automática do Adendo 18 continua como padrão. A webview guarda somente
+IDs e preferências de apresentação em `nocom.layout.v1`. A ordenação manual
+é independente por aba e não altera `created_at`. Os grupos, na ordem, são
+pendentes fixadas, demais pendentes e concluídas. Novas tarefas sem posição
+entram depois das que já têm posição no mesmo grupo. Ao restaurar a ordem
+automática, as fixações ficam. A busca não grava ordem manual.
+
+O comando `clear_completed` mantém até 200 tarefas limpas em `history` no
+`todos.json`. A ausência do campo significa histórico vazio. A recorrência
+continua protegida da limpeza. Exportar e importar incluem o histórico e a
+mesclagem dá precedência ao ID de uma tarefa ativa. Desfazer a limpeza remove
+as cópias correspondentes do histórico. A remoção pelo × não arquiva.
+
+- `list_history() → Todo[]` devolve só as arquivadas. A visão de histórico também
+  inclui as concluídas que continuam nas listas.
+- `reopen_todo({ id }) → Todo` reabre em uma transação, limpa `done_at` e
+  preserva o ID. Se a aba original foi fechada, usa a aba ativa. Repetir
+  a chamada não conclui a tarefa de novo.
+
+# Adendo 20 — aparência, tamanho e movimento (2026-12-15)
+
+- A janela é redimensionável. O padrão permanece 360 × 480. Os limites são
+  360 × 420 e 820 × 1000 em pixels lógicos. A posição física continua em
+  `janela.json` e o tamanho passa a ser salvo em `tamanho.json`.
+- `resize_window({ largura, altura })` limita o pedido à área útil e reposiciona
+  a janela para manter os controles acessíveis. O painel mede o tamanho efetivo.
+- A webview guarda a escolha local de tema em `nocom.theme`. O padrão é
+  `system`, com opções `light` e `dark`. A preferência é independente dos backups.
+- Movimento reduzido desativa as viagens de linhas e abas, a compressão do
+  checkbox e as transições espaciais entre lista e painéis.

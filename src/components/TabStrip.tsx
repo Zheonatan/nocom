@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { useReorder, type Move } from "@/hooks/use-reorder";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowDownWideNarrow, Plus, X } from "lucide-react";
 import { InlineEdit } from "@/components/InlineEdit";
 import { Button } from "@/components/ui/button";
 import { t } from "@/lib/i18n";
@@ -17,6 +18,8 @@ import {
 
 type TabStripProps = {
   tabs: Tab[];
+  onReorder: Move;
+  onReset?: () => void;
   /**
    * Pendentes por aba (Adendo 13), para o `title` do chip: "Casa (⌘2) — 3
    * pendentes" responde sem trocar de aba a pergunta que fazia trocar. Pode
@@ -27,14 +30,7 @@ type TabStripProps = {
   activeTabId: string | null;
   /** Id da aba em edição de nome, ou null. Vive no App: criar já entra em edição. */
   editingTabId: string | null;
-  /**
-   * A vista da lista saiu de cena (painel do atalho aberto): a faixa sai do
-   * alcance junto. A Regra da Vista que Troca desligava só as TECLAS de aba, e o
-   * mouse continuava criando e fechando abas com a lista fora da tela — undo e
-   * aviso sobre conteúdo que ninguém estava vendo. A faixa não é região de
-   * arrasto, então o `inert` não custa nada de mover a janela.
-   */
-  inert?: boolean;
+  hidden?: boolean;
   onSelect: (id: string) => void;
   onCreate: () => void;
   onClose: (id: string) => void;
@@ -55,10 +51,12 @@ type TabStripProps = {
  */
 export function TabStrip({
   tabs,
+  onReorder,
+  onReset,
   counts,
   activeTabId,
   editingTabId,
-  inert,
+  hidden,
   onSelect,
   onCreate,
   onClose,
@@ -111,8 +109,7 @@ export function TabStrip({
   useEffect(() => {
     const box = scrollerRef.current;
     if (!box) return;
-    // `ResizeObserver` e não `window.resize`: a janela não é redimensionável, mas o
-    // scroller encolhe sozinho quando o `+` ou um chip mudam de largura.
+    // A faixa também muda de largura ao mostrar o controle de ordenação.
     const observer = new ResizeObserver(measure);
     observer.observe(box);
     return () => observer.disconnect();
@@ -124,15 +121,53 @@ export function TabStrip({
   useEffect(() => {
     if (activeTabId === null) return;
     const chip = scrollerRef.current?.querySelector<HTMLElement>(
-      `[data-tab-id="${activeTabId}"]`,
+      `[data-tab-id="${CSS.escape(activeTabId)}"]`,
     );
     chip?.scrollIntoView({ block: "nearest", inline: "nearest" });
     // Rolar até a aba ativa muda de que lados a faixa continua.
     measure();
   }, [activeTabId, editingTabId, tabs.length, measure]);
 
+  // A criação abre o editor imediatamente. Animar o contêiner mantém
+  // a seleção do nome mesmo se o usuário começar a digitar durante a entrada.
+  const knownTabs = useRef(new Set(tabs.map(tab => tab.id)));
+  useLayoutEffect(() => {
+    const created = editingTabId && !knownTabs.current.has(editingTabId);
+    knownTabs.current = new Set(tabs.map(tab => tab.id));
+    if (!created || hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const chip = scrollerRef.current?.querySelector<HTMLElement>(
+      `[data-tab-id="${CSS.escape(editingTabId)}"]`,
+    );
+    chip?.animate([
+      { opacity: 0, transform: "translateX(-6px) scale(.94)" },
+      { opacity: 1, transform: "none" },
+    ], { duration: 210, easing: "cubic-bezier(.2,.8,.25,1)" });
+  }, [tabs, editingTabId, hidden]);
+
+  // Só a tinta viaja. Texto, foco e alvos mudam imediatamente para a aba nova.
+  const lastTab = useRef(activeTabId);
+  useLayoutEffect(() => {
+    const previous = lastTab.current;
+    lastTab.current = activeTabId;
+    if (!previous || previous === activeTabId || hidden || editingTabId ||
+        matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const box = scrollerRef.current;
+    const from = box?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(previous)}"]`);
+    const fill = box?.querySelector<HTMLElement>(".tab-fill");
+    if (!from || !fill) return;
+    const a = from.getBoundingClientRect();
+    const b = fill.getBoundingClientRect();
+    if (!b.width || Math.abs(a.left - b.left) > 180) return;
+    const slide = fill.animate([
+      { transform: `translateX(${a.left - b.left}px) scaleX(${a.width / b.width})` },
+      { transform: "none" },
+    ], { duration: 155, easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" });
+    return () => slide.cancel();
+  }, [activeTabId, hidden, editingTabId]);
+
+  const reorder = useReorder(tabs.map((tab) => tab.id), onReorder, true);
   return (
-    <div inert={inert} className="flex h-7 shrink-0 items-center gap-1 px-3">
+    <div className={hidden ? "hidden" : "flex h-7 shrink-0 items-center gap-1 px-3"}>
       {/* `no-scrollbar`: rola sem barra visível — uma barra numa faixa de 28px
           roubaria a altura do texto do chip; a rolagem acontece por gesto de
           trackpad ou pelo `scrollIntoView` acima.
@@ -142,6 +177,7 @@ export function TabStrip({
           pior para quem usa leitor de tela do que um grupo de botões honesto —
           que o Tab do teclado já percorre. */}
       <div
+        {...reorder}
         ref={scrollerRef}
         role="group"
         aria-label={t("tabs.label")}
@@ -184,19 +220,22 @@ export function TabStrip({
             // a aba precisa ser trazida à vista.
             <div
               key={tab.id}
+              draggable={!editing && tabs.length > 1}
+              data-sort-id={editing ? undefined : tab.id}
               data-tab-id={tab.id}
               className={
                 editing
                   ? "shrink-0"
                   : [
-                      "group/tab flex h-6 max-w-[8.5rem] shrink-0 items-center rounded-md pl-2 text-xs transition-colors",
+                      "group/tab relative isolate flex h-6 max-w-[8.5rem] shrink-0 items-center rounded-md pl-2 text-xs transition-colors",
                       closable ? "pr-1.5" : "pr-2",
                       active
-                        ? "bg-muted font-medium text-foreground"
+                        ? "font-medium text-foreground"
                         : "text-muted-foreground hover:bg-muted/50",
                     ].join(" ")
               }
             >
+              {active && !editing && <span className="tab-fill" aria-hidden="true" />}
               {editing ? (
                 // Mesmo componente da edição de tarefa: Enter confirma, Escape
                 // cancela, blur confirma, texto já selecionado.
@@ -248,7 +287,10 @@ export function TabStrip({
                     // Alvo Maior que o Desenho, que o resto do app cumpre.
                     className="flex h-full min-w-0 items-center truncate rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {tab.name}
+                    <span className="truncate">{tab.name}</span>
+                    {pendentes !== undefined && (
+                      <span aria-hidden className="ms-1 shrink-0 rounded-full bg-current/10 px-1 text-[10px] font-medium tabular-nums">{pendentes}</span>
+                    )}
                   </button>
                   {closable && (
                     // Sempre visível na ativa; nas outras, no hover ou com foco
@@ -304,7 +346,7 @@ export function TabStrip({
                         // acerta os 4px por coincidência do padrão dele.
                         "relative ml-1 flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none transition-opacity after:absolute after:-inset-1 hover:bg-foreground/10 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring",
                         active
-                          ? "opacity-70 hover:opacity-100"
+                          ? "opacity-50 hover:opacity-100"
                           : "opacity-0 group-hover/tab:opacity-70 group-hover/tab:hover:opacity-100",
                       ].join(" ")}
                     >
@@ -318,6 +360,12 @@ export function TabStrip({
         })}
       </div>
 
+      {onReset && (
+        <Button type="button" variant="ghost" size="icon-xs" onClick={onReset}
+          aria-label={t("view.reset")} title={t("view.reset")}>
+          <ArrowDownWideNarrow className="size-3.5" />
+        </Button>
+      )}
       <Button
         type="button"
         variant="ghost"
@@ -332,7 +380,7 @@ export function TabStrip({
         onClick={onCreate}
         className="shrink-0"
       >
-        <Plus />
+        <Plus className="size-3.5" />
       </Button>
     </div>
   );

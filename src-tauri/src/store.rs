@@ -151,6 +151,8 @@ pub struct Importado {
 /// por `normalizar`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 struct Estado {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    history: Vec<Todo>,
     #[serde(default)]
     tabs: Vec<Tab>,
     #[serde(default)]
@@ -178,8 +180,51 @@ struct TodoAntigo {
     created_at: i64,
 }
 
+/// Um arquivo por versão confirmada, no mesmo formato de Exportar. O cadeado
+/// da Store serializa a numeração inclusive em gravações no mesmo milissegundo.
+fn backup(arquivo: &Path, anterior: &Estado, atual: &Estado) -> Result<(), String> {
+    const LIMITE: usize = 7;
+    let pasta = arquivo.with_file_name("backups");
+    std::fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
+    let mut versoes = Vec::new();
+    for entrada in std::fs::read_dir(&pasta).map_err(|e| e.to_string())? {
+        let entrada = entrada.map_err(|e| e.to_string())?;
+        let nome = entrada.file_name();
+        let Some(numero) = nome
+            .to_str()
+            .and_then(|n| n.strip_prefix("todos-"))
+            .and_then(|n| n.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        if numero.len() == 19 && numero.bytes().all(|b| b.is_ascii_digit()) {
+            if let Ok(seq) = numero.parse::<i64>() {
+                versoes.push((seq, entrada.path()));
+            }
+        }
+    }
+    versoes.sort_unstable();
+    let mut seq = agora_em_millis();
+    if let Some((ultimo, _)) = versoes.last() {
+        seq = seq.max(ultimo.checked_add(1).ok_or("Limite de backups atingido")?);
+    } else if !anterior.todos.is_empty() || anterior.tabs.len() > 1 {
+        // Na atualização, o primeiro gesto pode ser justamente apagar uma aba.
+        persistencia::gravar(&pasta.join(format!("todos-{seq:019}.json")), anterior)?;
+        seq += 1;
+    }
+    persistencia::gravar(&pasta.join(format!("todos-{seq:019}.json")), atual)?;
+    // Só retirar as mais antigas depois de confirmar a nova. Arquivos com
+    // outros nomes (incluindo exportações manuais) ficam fora da rotação.
+    let excesso = (versoes.len() + 1).saturating_sub(LIMITE);
+    for (_, antigo) in versoes.into_iter().take(excesso) {
+        std::fs::remove_file(antigo).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub struct Store {
     estado: Mutex<Estado>,
+    erro_backup: Mutex<Option<String>>,
     arquivo: PathBuf,
     /// Onde o arquivo ilegível da abertura foi guardado, se houve um. Lido uma
     /// vez pela tela, para o usuário saber que a lista não foi perdida e onde ela
@@ -188,6 +233,12 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn pasta_backup(&self) -> (String, Option<String>) {
+        let pasta = self.arquivo.with_file_name("backups");
+        let erro = self.erro_backup.lock().unwrap_or_else(|e| e.into_inner());
+        (pasta.display().to_string(), erro.clone())
+    }
+
     /// Abre o que estiver em disco, nos dois formatos que existem.
     ///
     /// A ordem das tentativas é o que faz a migração ser segura: o formato novo é
@@ -217,6 +268,7 @@ impl Store {
         normalizar(&mut estado);
         Self {
             estado: Mutex::new(estado),
+            erro_backup: Mutex::new(None),
             arquivo,
             resgate,
         }
@@ -599,6 +651,7 @@ impl Store {
                         restaurada.id
                     ));
                 }
+                estado.history.retain(|item| item.id != restaurada.id);
                 estado.todos.push(restaurada);
             }
             ordenar(&mut estado.todos);
@@ -922,6 +975,7 @@ impl Store {
                     resumo.tabs += 1;
                 }
             }
+            estado.history.extend(lido.history);
             for todo in lido.todos {
                 if !tarefas_existentes.contains(&todo.id) {
                     estado.todos.push(todo);
@@ -946,6 +1000,30 @@ impl Store {
         })
     }
 
+    pub fn historico(&self) -> Result<Vec<Todo>, String> {
+        Ok(self.travar()?.history.clone())
+    }
+
+    /// A tarefa pode ter voltado sozinha por recorrência enquanto o histórico
+    /// estava aberto. Nunca usar uma alternância cega para reabrir.
+    pub fn reabrir(&self, id: &str) -> Result<Todo, String> {
+        self.transacao(|estado| {
+            if let Some(i) = estado.history.iter().position(|item| item.id == id) {
+                let mut item = estado.history.remove(i);
+                if !estado.tabs.iter().any(|tab| tab.id == item.tab_id) {
+                    item.tab_id = estado.active_tab.clone();
+                }
+                estado.todos.push(item);
+                ordenar(&mut estado.todos);
+            }
+            let item = estado.todos.iter_mut().find(|item| item.id == id)
+                .ok_or_else(|| format!("Tarefa {id} não existe."))?;
+            item.done = false;
+            item.done_at = None;
+            Ok(item.clone())
+        })
+    }
+
     /// Limpa as concluídas **de uma aba** e devolve o que restou nela.
     ///
     /// O escopo é a aba porque o gesto está dentro dela: o botão fica no pé da
@@ -961,9 +1039,12 @@ impl Store {
         let tab_id = tab_id.to_owned();
         self.transacao(move |estado| {
             exigir_aba(estado, &tab_id)?;
-            estado.todos.retain(|todo| {
-                todo.tab_id != tab_id || !todo.done || todo.repeat != Recorrencia::Nenhuma
+            let (limpas, mantidas): (Vec<_>, Vec<_>) = estado.todos.drain(..).partition(|todo| {
+                todo.tab_id == tab_id && todo.done && todo.repeat == Recorrencia::Nenhuma
             });
+            estado.todos = mantidas;
+            estado.history.extend(limpas);
+            normalizar_historico(estado);
             Ok(estado
                 .todos
                 .iter()
@@ -995,6 +1076,10 @@ impl Store {
         // de qualquer escrita, e nem o disco nem a memória são tocados.
         let devolucao = alterar(&mut copia)?;
         persistencia::gravar(&self.arquivo, &copia)?;
+        // O arquivo principal já foi confirmado. Retornar Err agora faria a
+        // interface reverter uma alteração que sobrevive à reinicialização.
+        let erro = backup(&self.arquivo, &guard, &copia).err();
+        *self.erro_backup.lock().unwrap_or_else(|e| e.into_inner()) = erro;
         *guard = copia;
         Ok(devolucao)
     }
@@ -1054,6 +1139,7 @@ fn migrar(antigos: Vec<TodoAntigo>) -> Estado {
         })
         .collect();
     Estado {
+        history: Vec::new(),
         active_tab: padrao.id.clone(),
         tabs: vec![padrao],
         todos,
@@ -1067,6 +1153,7 @@ fn migrar(antigos: Vec<TodoAntigo>) -> Estado {
 /// significa abrir sem as tarefas do usuário, e o invariante que sobrou intacto
 /// não compensa a lista perdida.
 fn normalizar(estado: &mut Estado) {
+    normalizar_historico(estado);
     ordenar_abas(&mut estado.tabs);
     // **Sempre existe pelo menos uma aba.** Vale para o arquivo ausente, para o
     // corrompido e para um `tabs: []` editado à mão: sem aba nenhuma não há lista
@@ -1094,6 +1181,14 @@ fn normalizar(estado: &mut Estado) {
     if !existentes.contains(&estado.active_tab) {
         estado.active_tab = primeira;
     }
+}
+
+// IDs ativos têm precedência na importação e no desfazer.
+fn normalizar_historico(estado: &mut Estado) {
+    let mut vistos: HashSet<_> = estado.todos.iter().map(|item| item.id.clone()).collect();
+    estado.history.retain(|item| item.done && vistos.insert(item.id.clone()));
+    estado.history.sort_by_key(|item| std::cmp::Reverse(item.done_at.unwrap_or(item.created_at)));
+    estado.history.truncate(200);
 }
 
 fn exigir_aba(estado: &Estado, id: &str) -> Result<(), String> {
@@ -1218,6 +1313,126 @@ mod tests {
         let _ = fs::remove_dir_all(&pai);
         fs::write(&pai, b"nao sou diretorio").expect("criar o falso pai");
         Store::abrir(pai.join("todos.json"))
+    }
+
+    #[test]
+    fn backup_rotaciona_e_recupera_exclusao_por_importacao() {
+        let (store, dir) = store_limpa("rotacao-backup");
+        let aba = aba_de(&store);
+        let pasta = dir.join("backups");
+        fs::create_dir_all(&pasta).unwrap();
+        fs::write(pasta.join("manual.json"), b"manual").unwrap();
+        for i in 0..9 {
+            store.acrescentar(&format!("linha {i}"), &aba).unwrap();
+        }
+        let alvo = store.acrescentar("recuperar", &aba).unwrap();
+        store.remover(&alvo.id).unwrap();
+        store.definir_aba_ativa(&aba).unwrap();
+        let mut arquivos: Vec<_> = fs::read_dir(&pasta)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        arquivos.sort();
+        assert_eq!(arquivos.len(), 8);
+        assert_eq!(fs::read(&arquivos[0]).unwrap(), b"manual");
+        assert_eq!(
+            persistencia::ler_opcional::<Estado>(&arquivos[7])
+                .unwrap()
+                .todos
+                .len(),
+            9
+        );
+        assert_eq!(store.importar_de(&arquivos[6]).unwrap().todos, 1);
+        assert!(store.listar(&aba).unwrap().iter().any(|t| t.id == alvo.id));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn backup_indisponivel_nao_desfaz_gravacao_e_primeira_exclusao_tem_copia() {
+        let (store, dir) = store_limpa("backup-bloqueado");
+        let aba = aba_de(&store);
+        fs::create_dir_all(&dir).unwrap();
+        let pasta = dir.join("backups");
+        fs::write(&pasta, b"ocupado").unwrap();
+        let alvo = store.acrescentar("preservar", &aba).unwrap();
+        assert!(store.pasta_backup().1.is_some());
+        let store = Store::abrir(dir.join("todos.json"));
+        assert_eq!(store.listar(&aba).unwrap().len(), 1);
+        fs::remove_file(&pasta).unwrap();
+        store.remover(&alvo.id).unwrap();
+        let primeira = fs::read_dir(&pasta)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .min()
+            .unwrap();
+        assert_eq!(
+            persistencia::ler_opcional::<Estado>(&primeira)
+                .unwrap()
+                .todos[0]
+                .id,
+            alvo.id
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn historico_sobrevive_ao_reinicio_e_reabrir_nao_duplica() {
+        let (store, dir) = store_limpa("historico");
+        let aba = aba_de(&store);
+        let item = store.acrescentar("histórico", &aba).unwrap();
+        store.alternar(&item.id).unwrap();
+        store.limpar_concluidas(&aba).unwrap();
+        let store = Store::abrir(dir.join("todos.json"));
+        assert_eq!(store.historico().unwrap().len(), 1);
+        assert!(!store.reabrir(&item.id).unwrap().done);
+        assert!(!store.reabrir(&item.id).unwrap().done);
+        assert!(store.historico().unwrap().is_empty());
+        assert_eq!(store.listar(&aba).unwrap().len(), 1);
+        store.alternar(&item.id).unwrap();
+        store.limpar_concluidas(&aba).unwrap();
+        store.restaurar(store.historico().unwrap()).unwrap();
+        assert!(store.historico().unwrap().is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn historico_de_aba_fechada_reabre_na_ativa_e_pode_ser_importado() {
+        let (store, dir) = store_limpa("hist-aba");
+        let principal = aba_de(&store);
+        let outra = store.criar_aba("arquivo").unwrap();
+        let tarefa = store.acrescentar("voltar", &outra.id).unwrap();
+        store.alternar(&tarefa.id).unwrap();
+        store.limpar_concluidas(&outra.id).unwrap();
+        store.fechar_aba(&outra.id).unwrap();
+        let copia = dir.join("export.json");
+        store.exportar_para(&copia).unwrap();
+        assert_eq!(store.reabrir(&tarefa.id).unwrap().tab_id, principal);
+        store.importar_de(&copia).unwrap();
+        assert!(store.historico().unwrap().is_empty());
+        let (destino, outro_dir) = store_limpa("hist-import");
+        destino.importar_de(&copia).unwrap();
+        destino.importar_de(&copia).unwrap();
+        assert_eq!(destino.historico().unwrap().len(), 1);
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(outro_dir).unwrap();
+    }
+
+    #[test]
+    fn historico_preserva_as_duzentas_conclusoes_mais_recentes() {
+        let (store, dir) = store_limpa("hist-limite");
+        let mut modelo = store.acrescentar("item", &aba_de(&store)).unwrap();
+        modelo.done = true;
+        let mut estado = Estado::default();
+        for i in 0..205 {
+            modelo.id = i.to_string();
+            modelo.done_at = Some(i);
+            estado.history.push(modelo.clone());
+        }
+        normalizar_historico(&mut estado);
+        assert_eq!(estado.history.len(), 200);
+        assert_eq!(estado.history[0].id, "204");
+        assert_eq!(estado.history[199].id, "5");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     fn titulo_de(tamanho: usize) -> String {

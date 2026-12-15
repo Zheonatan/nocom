@@ -94,6 +94,10 @@ jobs:
       - name: Testes do front
         run: npm test
 
+      - name: Testes de integração da interface no Chrome
+        if: matrix.platform == 'ubuntu-22.04'
+        run: npm run test:ui
+
       # O `site/` é gerado por `scripts/site.mjs`, e o espécime que ele embute
       # retrata `src/` — mexer na interface sem rodar `npm run vitrine && npm run
       # site` deixa a página anunciando uma janela que o app não tem mais. Foi

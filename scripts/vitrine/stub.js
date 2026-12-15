@@ -144,6 +144,8 @@ const tarefas = [
 ];
 
 let ativa = "trabalho";
+const historico = new Map();
+let sequencia = tarefas.length;
 const acha = (id) => tarefas.find((t) => t.id === id);
 
 /**
@@ -173,13 +175,14 @@ const COMANDOS = {
   }),
   list_todos: ({ tabId }) => tarefas.filter((t) => t.tab_id === tabId),
   add_todo: ({ title, tabId }) => {
-    const novo = tarefa({ id: String(tarefas.length + 1), title, created_at: ms(90), tab_id: tabId });
+    const novo = tarefa({ id: String(++sequencia), title, created_at: ms(90), tab_id: tabId });
     tarefas.push(novo);
     return novo;
   },
   toggle_todo: ({ id }) => {
     const t = acha(id);
     t.done = !t.done;
+    t.done_at = t.done ? Date.now() : null;
     return t;
   },
   rename_todo: ({ id, title }) => {
@@ -192,13 +195,24 @@ const COMANDOS = {
   // Era uma divergência silenciosa: quem abrisse a vitrine e clicasse em "Limpar
   // concluídas" via a lista virar exatamente as tarefas apagadas. O backend ainda
   // preserva as recorrentes; a vitrine não tem nenhuma, então isso não muda aqui.
+  list_history: () => Array.from(historico.values()),
+  reopen_todo: ({ id }) => {
+    const item = acha(id) ?? historico.get(id);
+    if (!acha(id)) tarefas.push(item);
+    historico.delete(id);
+    item.done = false;
+    item.done_at = null;
+    return item;
+  },
   clear_completed: ({ tabId }) => {
-    const fora = tarefas.filter((t) => t.tab_id === tabId && t.done);
+    const fora = tarefas.filter((t) => t.tab_id === tabId && t.done && t.repeat === "none");
+    fora.forEach((t) => historico.set(t.id, t));
     fora.forEach((t) => tarefas.splice(tarefas.indexOf(t), 1));
     return tarefas.filter((t) => t.tab_id === tabId);
   },
   // O desfazer devolve as tarefas como estavam, e o backend as regrava inteiras.
   restore_todos: ({ todos }) => {
+    todos.forEach((t) => historico.delete(t.id));
     todos.forEach((t) => { if (!acha(t.id)) tarefas.push({ ...t }); });
     return todos;
   },
@@ -242,6 +256,7 @@ const COMANDOS = {
   // Exportar e importar mexem no disco, que numa aba de navegador não existe.
   // Resolvem calados e sem efeito — a alternativa seria a faixa de erro
   // vermelha, que é o único estado que a vitrine não pode mostrar.
+  backup_info: () => ["/demo/backups", null],
   export_data: () => undefined,
   import_data: () => ({ tabs: 0, todos: 0 }),
 
@@ -289,6 +304,11 @@ const COMANDOS = {
   // verificação de rede numa vitrine offline só teria como resultado um erro.
   check_update: () => null,
   install_update: () => undefined,
+  resize_window: ({ largura, altura }) => {
+    const root = document.getElementById("root");
+    root.style.width = largura + "px";
+    root.style.height = altura + "px";
+  },
   hide_window: () => undefined,
   // A versão instalada. Aparece SÓ no painel da engrenagem, que o espécime não
   // mostra — e vem do `package.json` em vez de escrita à mão, para a vitrine não

@@ -153,34 +153,34 @@ export function UpdateCheck() {
 
   return (
     <div>
-      <p className="text-xs font-medium text-foreground">{t("update.title")}</p>
+      <p className="text-body font-semibold text-foreground">{t("update.title")}</p>
       <p className="mt-1 text-micro text-muted-foreground">
         {t("update.explain")}
       </p>
 
-      {/* Mesma decisão do painel do atalho: `status` e não `alert`, inclusive no
-          erro. O bloco está aberto e sob os olhos, e cortar o leitor de tela no
-          meio de outra frase custaria mais do que a espera. */}
-      <p
-        role="status"
-        aria-live="polite"
-        title={erro !== null && erro.detail !== "" ? erro.detail : undefined}
-        className={[
-          "mt-1.5 linha-de-status text-micro wrap-anywhere",
-          fase === "falhou" ? "text-destructive" : "text-muted-foreground",
-        ].join(" ")}
-      >
-        {situacao}
-      </p>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+        {/* Mesma decisão do painel do atalho: `status` e não `alert`, inclusive no
+            erro. O bloco está aberto e sob os olhos, e cortar o leitor de tela no
+            meio de outra frase custaria mais do que a espera. */}
+        <p
+          role="status"
+          aria-live="polite"
+          title={erro !== null && erro.detail !== "" ? erro.detail : undefined}
+          className={[
+            "linha-de-status text-micro wrap-anywhere",
+            fase === "falhou" ? "text-destructive" : "text-muted-foreground",
+          ].join(" ")}
+        >
+          {situacao}
+        </p>
 
-      <div className="mt-2">
         <Button
           type="button"
           variant="ghost"
           size="xs"
           disabled={ocupado}
           onClick={oferecerInstalar ? instalar : verificar}
-          className="text-xs"
+          className="h-7 border-border text-xs"
         >
           {oferecerInstalar ? t("update.install") : t("update.check")}
         </Button>

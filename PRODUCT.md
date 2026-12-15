@@ -143,7 +143,7 @@ outro produto:
 
 ## Operating Context
 
-- A janela ocupa **360x480 px, não redimensionável**. Toda decisão de interface é disputada
+- A janela começa em **360 × 480 px** e aceita redimensionamento. Toda decisão de interface é disputada
   contra essa altura: poucas linhas visíveis, faixa de abas de ~28px, nada que ocupe altura
   permanente sem pagar por ela.
 - O app passa a maior parte do tempo **escondido**. As vias de volta são o atalho global
@@ -186,17 +186,10 @@ nunca remove).
 - Janela `transparent: true` sem decoração: o container raiz desenha a própria superfície,
   cantos e borda; `html`/`body` não podem pintar fundo.
 - Estado otimista com rollback em erro, sem biblioteca de estado além de `useState`/`useEffect`.
-- Dark mode segue o sistema (`prefers-color-scheme`), sem toggle.
-- **O app tem duas configurações, e cada uma pagou a entrada** (Adendos 9 e 13): o atalho
-  global e o iniciar com o sistema. O teste continua o mesmo — só entra a decisão que o
-  sistema operacional não pode tomar pelo usuário: a combinação disputa teclas com a
-  máquina dele, e registrar-se no login sem perguntar seria abuso (não oferecer deixaria a
-  promessa do atalho quebrar em silêncio no primeiro reinício). Idioma, tema e posição
-  continuam vindo do sistema, sem seletor. O painel da engrenagem passou a se chamar
-  "Configurações" porque virou verdade — mas ele não é uma tela onde a próxima entra de
-  carona: configuração nova continua passando pelo mesmo teste, neste documento antes do
-  código. Exportar/importar moram no mesmo painel e **não são configuração**: são dois
-  gestos sobre os dados, sem estado a guardar.
+- Tema automático por padrão, com escolha manual de claro ou escuro. A janela
+  lembra as dimensões lógicas entre sessões e respeita a área útil do monitor.
+- A engrenagem reúne aparência, modo compacto, atalho global, inicialização,
+  dados e versão. O idioma acompanha o sistema.
 - shadcn/ui obrigatório para os componentes de base.
 - **Nenhum caminho pode apagar tarefa antiga.** É a única falha declarada inaceitável.
 

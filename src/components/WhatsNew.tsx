@@ -42,7 +42,7 @@ export function WhatsNew({
       aria-labelledby={titleId}
       className="arrive px-2 py-3"
     >
-      <p id={titleId} className="text-xs font-medium text-foreground">
+      <p id={titleId} className="text-body font-semibold text-foreground">
         {t("whatsNew.title")}
       </p>
       <p className="mt-1 text-micro text-muted-foreground">

@@ -2,11 +2,6 @@
  * Camada de idioma. Português e inglês fazem parte do produto (PRODUCT.md),
  * e a escolha é automática pelo locale do sistema — sem seletor.
  *
- * A razão de não haver seletor é a mesma do dark mode: a janela tem 360x480 e
- * um controle permanente custaria altura que pertence às tarefas. O SO já sabe
- * a língua do usuário; perguntar de novo seria cobrar uma configuração que
- * ninguém pediu.
- *
  * Sem biblioteca de i18n. Duas línguas, ~35 chaves e `Intl` no motor bastam;
  * uma dependência aqui pesaria mais que o problema que resolve.
  */
@@ -43,6 +38,47 @@ type Params = Record<string, string | number>;
  * de voltar a ser bilíngue pela metade.
  */
 const pt = {
+  "footer.progress": "Progresso da aba — {done} de {total}",
+  "prefs.general": "Geral",
+  "prefs.appearance": "Aparência",
+  "prefs.shortcuts": "Atalhos",
+  "prefs.notifications": "Notificações",
+  "prefs.data": "Dados e backups",
+  "prefs.about": "Sobre",
+  "prefs.round": "Caixas de seleção circulares",
+  "prefs.done": "Concluídas",
+  "prefs.pinned": "Fixadas",
+  "prefs.hint": "Para agendar um lembrete, clique com o botão direito em uma tarefa com data.",
+  "prefs.failure": "Não foi possível carregar os lembretes.",
+  "prefs.back": "Voltar",
+  "look.title": "Aparência",
+  "look.theme": "Tema",
+  "look.system": "Sistema",
+  "look.light": "Claro",
+  "look.dark": "Escuro",
+  "look.size": "Tamanho da janela",
+  "look.drag": "Arraste a borda para ajustar livremente.",
+  "look.resizeError": "Não foi possível redimensionar a janela.",
+  "look.welcome": "Uma tarefa de cada vez",
+  "look.empty": "Lista vazia",
+  "look.prompt": "Digite acima e pressione Enter para adicionar uma tarefa.",
+  "look.add": "Adicionar tarefa (Enter)",
+  "look.searchHint": "Tente outro termo ou confira a escrita.",
+  "look.clear": "Tudo em dia",
+  "look.clearHint": "Nenhuma pendência nas suas abas.",
+  "look.historyHint": "As tarefas concluídas vão aparecer aqui.",
+  "view.all": "Todas as abas",
+  "view.pending": "Pendentes",
+  "view.history": "Histórico",
+  "view.reopen": "Reabrir",
+  "view.closed": "Aba fechada",
+  "view.emptyHistory": "Nenhuma tarefa concluída.",
+  "view.reopenError": "Não foi possível reabrir a tarefa.",
+  "view.pin": "Fixar no topo",
+  "view.unpin": "Desafixar",
+  "view.reset": "Voltar à ordem automática",
+  "view.compact": "Modo compacto",
+  "view.storage": "Não foi possível salvar a organização local.",
   // **"Esconder", e não "Fechar".** O nome acessível dizia "Fechar janela" num
   // botão que esconde, e para quem usa leitor de tela era o único botão
   // permanente da interface prometendo encerrar o app. Numa janela sem decoração,
@@ -65,8 +101,9 @@ const pt = {
   "search.clear": "Limpar busca",
   "search.noResults": 'Nenhum resultado para "{query}".',
   "search.count": {
-    one: "1 de {total}",
-    other: "{n} de {total}",
+    zero: "0 resultados",
+    one: "1 resultado",
+    other: "{n} resultados",
   },
   "search.open": "Buscar",
   "search.openWithShortcut": "Buscar ({shortcut})",
@@ -281,7 +318,7 @@ const pt = {
   // era proibido enquanto prometia mais do que a engrenagem entregava.
   "shortcut.open": "Configurações",
   "shortcut.title": "Atalho para mostrar e esconder",
-  "shortcut.explain": "Vale de qualquer aplicativo, com o To-Do em segundo plano.",
+  "shortcut.explain": "Vale de qualquer aplicativo, com o NoCom em segundo plano.",
   // O rótulo do capturador em repouso e o da captura em curso. "Aperte as teclas" é
   // instrução, e não pergunta: o gesto é apertar a combinação que se quer usar.
   "shortcut.current": "Atalho",
@@ -331,8 +368,8 @@ const pt = {
   "update.title": "Versão",
   "update.current": "Você está na {version}.",
   "update.explain":
-    "Verificar é a única vez que o app acessa a rede — e só quando você pede.",
-  "update.check": "Verificar se há versão nova",
+    "O NoCom só usa a rede quando você pede uma atualização.",
+  "update.check": "Verificar atualizações",
   "update.checking": "Verificando…",
   "update.upToDate": "Esta é a versão mais recente.",
   // Nomeia a versão que o botão vai instalar. O painel não pode dizer "0.3.0
@@ -359,7 +396,7 @@ const pt = {
   "autostart.title": "Início",
   "autostart.label": "Iniciar com o sistema",
   "autostart.explain":
-    "Abre o NoCom sozinho quando você entra no computador — o atalho vale desde o começo.",
+    "O atalho fica disponível assim que você entra no sistema.",
 
   // --- exportar e importar (Adendo 13) ---
   //
@@ -371,6 +408,9 @@ const pt = {
     "Um arquivo local leva abas e tarefas para outro computador. Importar acrescenta; nunca remove.",
   "data.export": "Exportar…",
   "data.import": "Importar…",
+  "data.backups": "Backups…",
+  "data.backupHint": "Importar itens ausentes de uma das últimas 7 cópias locais.",
+  "error.backup": "Backup local indisponível. Use Exportar para guardar uma cópia.",
   // O nome sugerido no diálogo de salvar. É texto do usuário como outro
   // qualquer: "tarefas" num sistema em inglês seria a única palavra da
   // interface fora do dicionário.
@@ -418,7 +458,8 @@ const pt = {
   // `title`. É o único aviso do app que espera ser lido.
   "error.rescued":
     "Não foi possível ler o arquivo das suas tarefas. Ele foi guardado inteiro ao lado e o app abriu com uma lista nova.",
-  "error.add": "Não foi possível adicionar. O texto voltou para o campo.",
+  "draft.recover": "Alternar rascunho ({n} na fila)",
+  "error.add": "Não foi possível salvar a tarefa.",
   "error.toggle": "Não foi possível marcar a tarefa. Nada mudou.",
   "error.rename": "Não foi possível renomear. O título anterior foi mantido.",
   "error.delete": "Não foi possível remover. A tarefa continua na lista.",
@@ -465,6 +506,47 @@ const pt = {
 export type MessageKey = keyof typeof pt;
 
 const en: Record<MessageKey, Entry> = {
+  "footer.progress": "Tab progress — {done} of {total}",
+  "prefs.general": "General",
+  "prefs.appearance": "Appearance",
+  "prefs.shortcuts": "Shortcuts",
+  "prefs.notifications": "Notifications",
+  "prefs.data": "Data and backups",
+  "prefs.about": "About",
+  "prefs.round": "Circular checkboxes",
+  "prefs.done": "Completed",
+  "prefs.pinned": "Pinned",
+  "prefs.hint": "To schedule a reminder, right-click a task with a date.",
+  "prefs.failure": "Could not load reminders.",
+  "prefs.back": "Back",
+  "look.title": "Appearance",
+  "look.theme": "Theme",
+  "look.system": "System",
+  "look.light": "Light",
+  "look.dark": "Dark",
+  "look.size": "Window size",
+  "look.drag": "Drag an edge to adjust the size freely.",
+  "look.resizeError": "Could not resize the window.",
+  "look.welcome": "One task at a time",
+  "look.empty": "Empty list",
+  "look.prompt": "Type above and press Enter to add a task.",
+  "look.add": "Add task (Enter)",
+  "look.searchHint": "Try another term or check your spelling.",
+  "look.clear": "All clear",
+  "look.clearHint": "No pending tasks across your tabs.",
+  "look.historyHint": "Completed tasks will appear here.",
+  "view.all": "All tabs",
+  "view.pending": "Pending",
+  "view.history": "History",
+  "view.reopen": "Reopen",
+  "view.closed": "Closed tab",
+  "view.emptyHistory": "No completed tasks yet.",
+  "view.reopenError": "Could not reopen the task.",
+  "view.pin": "Pin to top",
+  "view.unpin": "Unpin",
+  "view.reset": "Restore automatic order",
+  "view.compact": "Compact mode",
+  "view.storage": "Could not save the local layout.",
   "window.hide": "Hide window",
   "window.closeHint": "Hide — {shortcut} brings it back",
 
@@ -477,8 +559,8 @@ const en: Record<MessageKey, Entry> = {
   "search.clear": "Clear search",
   "search.noResults": 'No results for "{query}".',
   "search.count": {
-    one: "1 of {total}",
-    other: "{n} of {total}",
+    one: "1 result",
+    other: "{n} results",
   },
   "search.open": "Search",
   "search.openWithShortcut": "Search ({shortcut})",
@@ -572,7 +654,7 @@ const en: Record<MessageKey, Entry> = {
 
   "shortcut.open": "Settings",
   "shortcut.title": "Shortcut to show and hide",
-  "shortcut.explain": "Works from any app, with the To-Do in the background.",
+  "shortcut.explain": "Works from any app, with NoCom in the background.",
   "shortcut.current": "Shortcut",
   "shortcut.press": "Press the keys…",
   "shortcut.change": "Change the shortcut (now {shortcut})",
@@ -595,8 +677,8 @@ const en: Record<MessageKey, Entry> = {
   "update.title": "Version",
   "update.current": "You're on {version}.",
   "update.explain":
-    "Checking is the only time the app touches the network — and only when you ask.",
-  "update.check": "Check for a new version",
+    "NoCom only goes online when you check for updates.",
+  "update.check": "Check for updates",
   "update.checking": "Checking…",
   "update.upToDate": "This is the latest version.",
   "update.available": "{version} is available.",
@@ -608,13 +690,16 @@ const en: Record<MessageKey, Entry> = {
   "autostart.title": "Startup",
   "autostart.label": "Start with the system",
   "autostart.explain":
-    "Opens NoCom on its own when you log in — the shortcut works from the start.",
+    "Your shortcut is ready as soon as you sign in.",
 
   "data.title": "Your data",
   "data.explain":
     "One local file carries tabs and tasks to another computer. Importing adds; it never removes.",
   "data.export": "Export…",
   "data.import": "Import…",
+  "data.backups": "Backups…",
+  "data.backupHint": "Import missing items from the last 7 local copies.",
+  "error.backup": "Local backup unavailable. Use Export to save a copy.",
   "data.exportFileName": "nocom-tasks.json",
   "data.exported": "Everything exported.",
   "data.imported": "Imported: {todos}, {tabs}.",
@@ -642,7 +727,8 @@ const en: Record<MessageKey, Entry> = {
   "error.load": "Couldn't load your tasks. Nothing was lost.",
   "error.rescued":
     "Couldn't read your task file. It was kept intact alongside, and the app opened with a fresh list.",
-  "error.add": "Couldn't add the task. Your text is back in the field.",
+  "draft.recover": "Switch draft ({n} queued)",
+  "error.add": "Couldn't save the task.",
   "error.toggle": "Couldn't update the task. Nothing changed.",
   "error.rename": "Couldn't rename it. The previous title was kept.",
   "error.delete": "Couldn't remove it. The task is still in the list.",

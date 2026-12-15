@@ -255,6 +255,37 @@ not lateness. It's not a deadline — see
 Every destructive gesture — removing a task, closing a tab, clearing completed —
 can be undone on the spot. There's never a confirmation box in the way.
 
+### Organization and history
+
+- Drag tabs or tasks to reorder them. Focus a tab and press **Alt + ←/→**, or
+  focus a task and press **Alt + ↑/↓**. Use Option on macOS.
+- The first task reorder switches that tab to manual order. Use the sort button
+  next to **+** to restore automatic date order. Search keeps the current order
+  and disables task dragging.
+- Right-click a pending task and choose **Pin to top**, or press **Alt + P**.
+  Drag within the pinned, other pending or completed group.
+- Drop a task on another tab to move it. Press **Esc** while dragging to
+  cancel or **Undo** after dropping. The list scrolls near the edges.
+- The line under **Undo** shows the time left. Hover over the message or
+  focus a button in it to pause the countdown. Expanded error details stay
+  open until you close them.
+- The footer ring tracks completion in the current tab. With a task focused,
+  use **Home** and **End** to reach the first and last visible tasks.
+- Each tab shows its pending count. Click **Completed** to collapse or expand
+  the group. Each tab remembers your choice.
+- **Settings → Notifications** lists upcoming reminders across tabs.
+  Select a reminder to open the task.
+- Choose circular checkboxes under **Settings → Appearance**.
+  Enable **Compact mode** for smaller rows. Order, pins and density
+  are device preferences and stay outside the exported file.
+- The layers button opens **All tabs**. Pick a pending task to jump to it.
+  In **History**, choose **Reopen** to return a task to the pending list.
+
+**Clear completed** retains up to 200 cleared tasks in addition to completed tasks
+still on your lists. Exports and backups include history. If the original tab was
+closed, the task reopens in the active tab. Removing a task with **×** skips history.
+Tasks cleared before this version cannot be recovered automatically.
+
 ## What it isn't
 
 A non-goal is as much a part of the product as a feature. NoCom has no
@@ -274,13 +305,23 @@ doesn't store any date to compare against later.
 
 ## Your tasks stay with you
 
-Everything in one plain text file on your computer, which never leaves it:
+The main file lives on your computer.
 
 | System | Where |
 | --- | --- |
 | macOS | `~/Library/Application Support/com.nocom.app/todos.json` |
 | Windows | `%APPDATA%\com.nocom.app\todos.json` |
 | Linux | `~/.local/share/com.nocom.app/todos.json` |
+
+NoCom keeps up to **seven local JSON snapshots** in the `backups` folder beside
+`todos.json`. Saving a change to tasks or tabs creates a snapshot. Switching tabs
+does not. Open **Settings → Data and backups → Backups…** and select a snapshot from before the
+deletion. Higher numbers are newer. Import adds missing items and leaves existing
+IDs untouched. Copies may contain deleted tasks. Use **Export…** to keep a copy
+on a separate device in case of disk failure.
+
+Each tab keeps drafts in memory until you quit. If saving fails while you type,
+use **Switch draft** to reach queued text. Backups exclude drafts.
 
 No telemetry and no account. The **only** network request the app makes is the
 update check, and it comes from a click of yours inside the gear — never on
@@ -289,8 +330,13 @@ leaves this machine.
 
 To take your tasks to another machine, copy that file.
 
-Language (Portuguese or English) and light/dark theme follow your system —
-there's no selector for either.
+### Appearance and window size
+
+In **Settings → Appearance**, choose **System**, **Light** or **Dark**.
+System follows changes on your computer. Language selection remains automatic.
+The default size is 360 × 480. Choose a preset or drag the lower-right corner.
+NoCom remembers window size and position separately from your tasks. Animations
+respect the system's reduced motion setting.
 
 ## For developers
 

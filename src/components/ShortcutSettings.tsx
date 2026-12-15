@@ -1,3 +1,4 @@
+import { Download, History, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   disable as disableAutostart,
@@ -8,8 +9,6 @@ import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialo
 import { t } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Separator } from "@/components/ui/separator";
-import { UpdateCheck } from "@/components/UpdateCheck";
 import {
   acceleratorFrom,
   hasGlobalModifier,
@@ -19,6 +18,7 @@ import {
 } from "@/lib/shortcut";
 import {
   errorDetail,
+  backupInfo,
   exportData,
   importData,
   isMac,
@@ -39,13 +39,8 @@ type SectionStatus = {
 } | null;
 
 /**
- * O painel da engrenagem: o atalho global (Adendo 9) e a versão (Adendo 10).
- *
- * **Os dois assuntos são o mesmo assunto — o app, e não a lista.** Foi por isso que
- * a verificação de versão entrou aqui em vez de ganhar lugar próprio: este já era o
- * único lugar do app onde se olha quando a pergunta não é sobre as tarefas, e uma
- * segunda vista custaria altura permanente no cabeçalho para um número que ninguém
- * precisa ver enquanto trabalha. Uma linha separa os dois; o rodapé é do painel.
+ * Cada seção é montada ao abrir a página correspondente. Apenas Atalhos
+ * pode suspender o atalho global durante a captura de uma combinação.
  *
  * **Ocupa o lugar da lista, e não uma camada por cima dela.** O DESIGN.md não tem
  * modal, popover nem sombra interna: profundidade neste app é tom e linha, e uma
@@ -79,14 +74,9 @@ const ARMED_DELAY_MS = 300;
 export function ShortcutSettings({
   shortcut,
   onChange,
-  onImported,
-  onClose,
 }: {
   shortcut: GlobalShortcut;
   onChange: (next: GlobalShortcut) => void;
-  /** A importação mudou abas e lista por baixo do painel: o App relê as duas. */
-  onImported: () => void;
-  onClose: () => void;
 }) {
   const [capturing, setCapturing] = useState(false);
   /** Os modificadores já apertados, enquanto a tecla principal não chegou. */
@@ -104,38 +94,6 @@ export function ShortcutSettings({
     detail?: string;
   } | null>(null);
   const captureRef = useRef<HTMLButtonElement>(null);
-
-  /**
-   * O interruptor de iniciar com o sistema (Adendo 13). `null` é "ainda não
-   * sei": entre a montagem e a resposta do plugin, e depois de uma leitura que
-   * falhou — nos dois casos o controle desabilita, porque um interruptor que
-   * mostra um estado chutado é pior que um que espera.
-   */
-  const [autostart, setAutostart] = useState<boolean | null>(null);
-  const [autostartStatus, setAutostartStatus] = useState<SectionStatus>(null);
-  /** A resposta de exportar/importar, na linha da seção de dados. */
-  const [dataStatus, setDataStatus] = useState<SectionStatus>(null);
-  /** Um gesto de dados por vez: exportar e importar disputam o mesmo estado. */
-  const [dataBusy, setDataBusy] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    autostartEnabled()
-      .then((ligado) => {
-        if (alive) setAutostart(ligado);
-      })
-      .catch((err: unknown) => {
-        if (!alive) return;
-        setAutostartStatus({
-          tone: "error",
-          text: t("error.autostartRead"),
-          detail: errorDetail(err),
-        });
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   const isDefault = shortcut.accelerator === shortcut.default_accelerator;
 
@@ -225,100 +183,6 @@ export function ShortcutSettings({
     },
     [onChange, shortcut.label],
   );
-
-  /**
-   * Liga e desliga o início com o sistema (Adendo 13). Otimista como o resto do
-   * app: o quadrado muda no clique e volta se o plugin recusar — com a frase de
-   * erro dizendo que nada mudou.
-   */
-  async function toggleAutostart(ligado: boolean) {
-    const anterior = autostart;
-    setAutostart(ligado);
-    setAutostartStatus(null);
-    try {
-      if (ligado) {
-        await enableAutostart();
-      } else {
-        await disableAutostart();
-      }
-    } catch (err: unknown) {
-      setAutostart(anterior);
-      setAutostartStatus({
-        tone: "error",
-        text: t("error.autostart"),
-        detail: errorDetail(err),
-      });
-    }
-  }
-
-  /**
-   * Exportar (Adendo 13): o diálogo de salvar do sistema escolhe o caminho, o
-   * backend grava — a mesma gravação atômica do `todos.json`. Cancelar o diálogo
-   * é silêncio: a pessoa desistiu, e não falhou nada.
-   */
-  async function exportar() {
-    setDataStatus(null);
-    setDataBusy(true);
-    try {
-      const caminho = await saveDialog({
-        // Do dicionário como toda palavra da interface: "tarefas" num sistema
-        // em inglês seria a única string fora dele.
-        defaultPath: t("data.exportFileName"),
-        filters: [{ name: "JSON", extensions: ["json"] }],
-      });
-      if (caminho === null) return;
-      await exportData(caminho);
-      // O caminho completo fica no `title` da linha, como todo detalhe cru.
-      setDataStatus({ tone: "ok", text: t("data.exported"), detail: caminho });
-    } catch (err: unknown) {
-      setDataStatus({
-        tone: "error",
-        text: t("error.export"),
-        detail: errorDetail(err),
-      });
-    } finally {
-      setDataBusy(false);
-    }
-  }
-
-  /**
-   * Importar (Adendo 13): mescla sem nunca remover — a frase do desfecho diz
-   * quantos ENTRARAM, porque é a única coisa que mudou. O App relê abas e lista
-   * por `onImported`, já que as duas podem ter crescido por baixo do painel.
-   */
-  async function importar() {
-    setDataStatus(null);
-    setDataBusy(true);
-    try {
-      const escolhido = await openDialog({
-        multiple: false,
-        filters: [{ name: "JSON", extensions: ["json"] }],
-      });
-      if (escolhido === null) return;
-      const caminho = Array.isArray(escolhido) ? escolhido[0] : escolhido;
-      if (caminho === undefined) return;
-      const resumo = await importData(caminho);
-      setDataStatus({
-        tone: "ok",
-        text:
-          resumo.tabs === 0 && resumo.todos === 0
-            ? t("data.importedNothing")
-            : t("data.imported", {
-                todos: t("data.importedTodos", { n: resumo.todos }),
-                tabs: t("data.importedTabs", { n: resumo.tabs }),
-              }),
-      });
-      onImported();
-    } catch (err: unknown) {
-      setDataStatus({
-        tone: "error",
-        text: t("error.import"),
-        detail: errorDetail(err),
-      });
-    } finally {
-      setDataBusy(false);
-    }
-  }
 
   /**
    * **A captura escuta na JANELA, e não no elemento.** Esta é a correção do defeito
@@ -433,10 +297,8 @@ export function ShortcutSettings({
   }, [capturing, salvar]);
 
   return (
-    // `arrive`: este bloco entra no lugar exato de onde a lista saiu, com a mesma
-    // animação de tudo que passa a ocupar a área da lista.
-    <div className="arrive px-2 py-3">
-      <p className="text-xs font-medium text-foreground">{t("shortcut.title")}</p>
+    <div className="px-2 py-1.5">
+      <p className="text-body font-semibold text-foreground">{t("shortcut.title")}</p>
       <p className="mt-1 text-micro text-muted-foreground">
         {t("shortcut.explain")}
       </p>
@@ -482,7 +344,7 @@ export function ShortcutSettings({
         <span className="text-micro text-muted-foreground">
           {capturing ? t("shortcut.press") : t("shortcut.current")}
         </span>
-        <span className="truncate text-body font-medium">
+        <span className="truncate rounded-md bg-muted px-1.5 text-body leading-5 font-medium">
           {capturing ? held || "…" : shortcut.label}
         </span>
       </button>
@@ -539,12 +401,67 @@ export function ShortcutSettings({
         </div>
       )}
 
-      {/* A linha é o que separa os assuntos do painel — e é linha, e não sombra
-          nem cartão: profundidade neste app é tom e traço (Regra da Sombra Externa). */}
-      <Separator className="my-3" />
+    </div>
+  );
+}
 
+export function GeneralSettings() {
+  /**
+   * O interruptor de iniciar com o sistema (Adendo 13). `null` é "ainda não
+   * sei": entre a montagem e a resposta do plugin, e depois de uma leitura que
+   * falhou — nos dois casos o controle desabilita, porque um interruptor que
+   * mostra um estado chutado é pior que um que espera.
+   */
+  const [autostart, setAutostart] = useState<boolean | null>(null);
+  const [autostartStatus, setAutostartStatus] = useState<SectionStatus>(null);
+  useEffect(() => {
+    let alive = true;
+    autostartEnabled()
+      .then((ligado) => {
+        if (alive) setAutostart(ligado);
+      })
+      .catch((err: unknown) => {
+        if (!alive) return;
+        setAutostartStatus({
+          tone: "error",
+          text: t("error.autostartRead"),
+          detail: errorDetail(err),
+        });
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  /**
+   * Liga e desliga o início com o sistema (Adendo 13). Otimista como o resto do
+   * app: o quadrado muda no clique e volta se o plugin recusar — com a frase de
+   * erro dizendo que nada mudou.
+   */
+  async function toggleAutostart(ligado: boolean) {
+    const anterior = autostart;
+    setAutostart(ligado);
+    setAutostartStatus(null);
+    try {
+      if (ligado) {
+        await enableAutostart();
+      } else {
+        await disableAutostart();
+      }
+    } catch (err: unknown) {
+      setAutostart(anterior);
+      setAutostartStatus({
+        tone: "error",
+        text: t("error.autostart"),
+        detail: errorDetail(err),
+      });
+    }
+  }
+
+  return (
+    <div className="px-2 py-1.5">
       {/* --- Início com o sistema (Adendo 13) --- */}
-      <p className="text-xs font-medium text-foreground">{t("autostart.title")}</p>
+      <p className="text-body font-semibold text-foreground">{t("autostart.title")}</p>
       <p className="mt-1 text-micro text-muted-foreground">
         {t("autostart.explain")}
       </p>
@@ -571,10 +488,105 @@ export function ShortcutSettings({
         </p>
       )}
 
-      <Separator className="my-3" />
+    </div>
+  );
+}
 
+export function DataSettings({ onImported }: { onImported: () => void }) {
+  /** A resposta de exportar/importar, na linha da seção de dados. */
+  const [dataStatus, setDataStatus] = useState<SectionStatus>(null);
+  /** Um gesto de dados por vez: exportar e importar disputam o mesmo estado. */
+  const [dataBusy, setDataBusy] = useState(false);
+  const [backupPath, setBackupPath] = useState<string>();
+  const [backupError, setBackupError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (dataBusy) return;
+    let active = true;
+    void backupInfo().then(([path, error]) => {
+      if (!active) return;
+      setBackupPath(path);
+      setBackupError(error);
+    }).catch((err) => {
+      if (active) setBackupError(errorDetail(err));
+    });
+    return () => { active = false; };
+  }, [dataBusy]);
+
+  /**
+   * Exportar (Adendo 13): o diálogo de salvar do sistema escolhe o caminho, o
+   * backend grava — a mesma gravação atômica do `todos.json`. Cancelar o diálogo
+   * é silêncio: a pessoa desistiu, e não falhou nada.
+   */
+  async function exportar() {
+    setDataStatus(null);
+    setDataBusy(true);
+    try {
+      const caminho = await saveDialog({
+        // Do dicionário como toda palavra da interface: "tarefas" num sistema
+        // em inglês seria a única string fora dele.
+        defaultPath: t("data.exportFileName"),
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (caminho === null) return;
+      await exportData(caminho);
+      // O caminho completo fica no `title` da linha, como todo detalhe cru.
+      setDataStatus({ tone: "ok", text: t("data.exported"), detail: caminho });
+    } catch (err: unknown) {
+      setDataStatus({
+        tone: "error",
+        text: t("error.export"),
+        detail: errorDetail(err),
+      });
+    } finally {
+      setDataBusy(false);
+    }
+  }
+
+  /**
+   * Importar (Adendo 13): mescla sem nunca remover — a frase do desfecho diz
+   * quantos ENTRARAM, porque é a única coisa que mudou. O App relê abas e lista
+   * por `onImported`, já que as duas podem ter crescido por baixo do painel.
+   */
+  async function importar(defaultPath?: string) {
+    setDataStatus(null);
+    setDataBusy(true);
+    try {
+      const escolhido = await openDialog({
+        multiple: false,
+        defaultPath,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (escolhido === null) return;
+      const caminho = Array.isArray(escolhido) ? escolhido[0] : escolhido;
+      if (caminho === undefined) return;
+      const resumo = await importData(caminho);
+      setDataStatus({
+        tone: "ok",
+        text:
+          resumo.tabs === 0 && resumo.todos === 0
+            ? t("data.importedNothing")
+            : t("data.imported", {
+                todos: t("data.importedTodos", { n: resumo.todos }),
+                tabs: t("data.importedTabs", { n: resumo.tabs }),
+              }),
+      });
+      onImported();
+    } catch (err: unknown) {
+      setDataStatus({
+        tone: "error",
+        text: t("error.import"),
+        detail: errorDetail(err),
+      });
+    } finally {
+      setDataBusy(false);
+    }
+  }
+
+  return (
+    <div className="px-2 py-1.5">
       {/* --- Seus dados (Adendo 13) --- */}
-      <p className="text-xs font-medium text-foreground">{t("data.title")}</p>
+      <p className="text-body font-semibold text-foreground">{t("data.title")}</p>
       <p className="mt-1 text-micro text-muted-foreground">{t("data.explain")}</p>
       <div className="mt-2 flex gap-2">
         <Button
@@ -583,8 +595,9 @@ export function ShortcutSettings({
           size="xs"
           disabled={dataBusy}
           onClick={() => void exportar()}
-          className="text-xs"
+          className="h-7 gap-1.5 border-border text-xs"
         >
+          <Download aria-hidden="true" />
           {t("data.export")}
         </Button>
         <Button
@@ -593,11 +606,29 @@ export function ShortcutSettings({
           size="xs"
           disabled={dataBusy}
           onClick={() => void importar()}
-          className="text-xs"
+          className="h-7 gap-1.5 border-border text-xs"
         >
+          <Upload aria-hidden="true" />
           {t("data.import")}
         </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          disabled={dataBusy || !backupPath}
+          title={t("data.backupHint")}
+          onClick={() => void importar(backupPath)}
+          className="h-7 gap-1.5 border-border text-xs"
+        >
+          <History aria-hidden="true" />
+          {t("data.backups")}
+        </Button>
       </div>
+      {backupError !== null && (
+        <p role="alert" title={backupError} className="mt-1.5 text-micro text-destructive">
+          {t("error.backup")}
+        </p>
+      )}
       {dataStatus !== null && (
         <p
           role="status"
@@ -613,24 +644,6 @@ export function ShortcutSettings({
           {dataStatus.text}
         </p>
       )}
-
-      <Separator className="my-3" />
-
-      <UpdateCheck />
-
-      {/* "Concluir" fecha o painel INTEIRO, então é o último e está sozinho: com um
-          segundo botão do lado, ele pareceria concluir só o bloco de cima. */}
-      <div className="mt-3 flex justify-end">
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          onClick={onClose}
-          className="text-xs"
-        >
-          {t("shortcut.done")}
-        </Button>
-      </div>
     </div>
   );
 }

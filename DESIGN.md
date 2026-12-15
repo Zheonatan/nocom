@@ -350,7 +350,7 @@ opostos.** Três exemplos que não devem ser mediados:
 
 **O que atravessa as duas, de propósito:** a **Regra do Pigmento Único** (uma matiz, o
 vermelho `destructive` do app), o anel de foco de **2px sólidos sem raio** (em cinza no app;
-na própria matiz na folha), o tema pelo sistema **sem toggle**, e a regra de **um estado,
+na própria matiz na folha), o tema pelo sistema **por padrão**, e a regra de **um estado,
 uma voz** na acessibilidade. Cada uma está registrada nas duas seções, com o motivo de valer
 nos dois lugares.
 
@@ -367,7 +367,7 @@ matiz e só uma** — o vermelho —, e ela aparece em duas intensidades: satura
 erro, pastel na data de hoje. Nenhuma outra cor entra, e é essa escassez que faz as
 duas serem impossíveis de ignorar.
 
-A vidraça é pequena e não redimensiona: **360x480 px, fixos**. Isso não é um detalhe
+A vidraça começa em **360 × 480 px** e pode ser redimensionada. Isso não é um detalhe
 de configuração, é a restrição que governa cada decisão aqui. Não há hierarquia
 tipográfica em cascata porque não há altura para ela; há três tamanhos de texto e um
 quarto minúsculo para o contador. Não há sombras internas porque profundidade custa
@@ -392,7 +392,7 @@ nunca vaza pela borda. Uma linha que desliza 180ms até o novo lugar em vez de s
 - Plano por dentro; a única sombra é a da janela contra a área de trabalho
 - Controles discretos que se revelam no hover **e no foco de teclado**, nunca só no mouse
 - Alvos de clique maiores que o desenho que os representa
-- Tema claro e escuro pelo sistema operacional, sem toggle
+- Tema do sistema por padrão, com seleção manual de claro e escuro
 - Movimento reservado a três coisas que se mexem sozinhas — a tinta do checkbox, a linha
   que muda de lugar por causa dela, e a faixa de aviso que toma altura da lista; nada
   acima de 200ms, nada no caminho de abrir a janela
@@ -466,8 +466,7 @@ gesto.
 
 Uma paleta de cinzas neutros em OKLCH — croma `0` em quase todos os tokens — com um
 único pigmento, o vermelho, em duas intensidades. Os valores normativos do frontmatter são os do tema
-claro; o tema escuro troca a mesma lista via `prefers-color-scheme`, sem classe e sem
-JavaScript.
+claro. O app resolve a escolha antes do primeiro render. A vitrine estática segue o sistema.
 
 ### Primary
 - **Grafite** (`primary`): o quase-preto que preenche o checkbox marcado. É a única
@@ -556,7 +555,7 @@ Nove cinzas de **RGB igual** — croma zero por construção, não por aproxima�
 matiz**, a mesma do app, em duas densidades, e a tinta que escreve sobre ela. O **tema claro
 é a definição base**; o escuro redefine a **mesma lista** dentro de
 `prefers-color-scheme: dark`. Nenhuma cor tem sua única definição no bloco escuro, e não há
-toggle: o app segue o sistema e a folha também.
+seletor na folha. A escolha manual vale apenas no aplicativo.
 
 Os valores normativos estão no frontmatter (prefixo `folha-`), com o claro como canônico.
 Os pares do escuro: campo `#131313`, folha `#1d1d1d`, tinta `#e8e8e8`, tinta-fraca
@@ -794,7 +793,7 @@ Da borda superior para a inferior:
   formam um bloco só. Chips de 24px que rolam na horizontal sem barra visível, com o "+"
   **fora** do contêiner de rolagem, fixo à direita. O contêiner que rola reserva 2px acima
   e abaixo do chip — ver a Regra do Anel que Cabe.
-- **Campo de nova tarefa** — banda própria: 8px de ar, 32px de campo, 8px de ar. Este
+- **Campo de nova tarefa** — banda própria: 8px de ar, 36px de campo, 8px de ar. Este
   respiro é o que separa o cromo da **ação**, e é a única folga generosa do topo.
 - **Faixa de aviso** — condicional, e compartilhada entre erro, desfazer e a dica de
   primeira execução. As três dividem a mesma faixa porque a janela não tem altura para
@@ -829,11 +828,11 @@ de 4px porque o contêiner usava 8px.
 nenhum da interface, exceto os 24px de respiro vertical do estado vazio — o único lugar
 do app com espaço de sobra, e por isso o único que pode se dar ao luxo de respirar.
 
-**Responsividade: não existe, e é uma decisão.** A janela é `resizable: false` em
-360x480. Não há breakpoints, não há grid fluido, não há layout alternativo. O que
-substitui a responsividade é a **disciplina de contenção**: `min-w-0` em todo contêiner
-que pode encolher, `shrink-0` em todo elemento que não pode, e truncamento declarado em
-todo texto de origem do usuário.
+**Responsividade.** A janela varia de 360 × 420 a 820 × 1000 em pixels lógicos.
+A partir de 450px de largura, as tarefas e o campo de captura usam 14px, com
+mais espaço horizontal. A área central absorve a altura disponível. Os painéis
+rolam dentro da mesma janela. O controle no canto inferior direito complementa
+as opções de tamanho da seção Aparência.
 
 ### Named Rules
 
@@ -1540,6 +1539,10 @@ graça, porque é o gesto nativo do navegador.
   uma que não vai, e é essa indiferença visual que segura a linha do PRODUCT.md.
 
 ### Painel de configurações (a única troca de vista do app)
+Enquanto o painel está aberto, as abas, os campos da lista e o rodapé ficam ocultos.
+O cabeçalho mostra “Configurações” e a engrenagem dá lugar a “Concluir”. Assim,
+a saída fica acessível mesmo quando uma mensagem faz o conteúdo rolar.
+
 O painel da engrenagem guarda os quatro assuntos que não são sobre a lista (Adendos 9,
 10 e 13): o atalho global, o início com o sistema, os dados (exportar/importar) e a
 versão. Ele **entra no lugar da lista**, e não por cima dela.

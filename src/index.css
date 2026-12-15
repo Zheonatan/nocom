@@ -50,11 +50,8 @@
     U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-/* O contrato pede dark mode seguindo o sistema, sem toggle. O preset do shadcn
-   vem com a variante presa à classe `.dark`; aqui ela passa a responder ao
-   prefers-color-scheme, para que os `dark:` internos dos componentes (button,
-   input, checkbox…) acompanhem o tema do SO sem nenhum JS. */
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/* A escolha já está resolvida antes do primeiro render, inclusive nos portais. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* A janela do Tauri é transparent: true e sem decoração. Nem html nem body
    podem pintar fundo — quem desenha a superfície (com cantos e borda) é o
@@ -357,10 +354,8 @@ textarea {
   --motion-settle: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Fonte única dos tokens escuros. Aplicados por media query (e não pela classe
-   `.dark` do preset) para acompanhar o SO — ver @custom-variant acima. */
-@media (prefers-color-scheme: dark) {
-  :root {
+/* A mesma paleta alimenta a janela e o espécime estático do site. */
+@utility night-palette {
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);
@@ -382,7 +377,11 @@ textarea {
   --input: oklch(1 0 0 / 15%);
   --control-border: oklch(0.545 0 0);
   --ring: oklch(0.72 0 0);
-  }
+}
+
+:root[data-theme="dark"] { @apply night-palette; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) { @apply night-palette; }
 }
 
 @layer base {
@@ -396,5 +395,283 @@ textarea {
      superfície é o container raiz do App (ver regra html/body/#root acima). */
   body {
     @apply text-foreground;
+  }
+}
+/* A linha de inserção fica dentro do alvo para não mudar a altura durante o arrasto. */
+[data-sort-id] { cursor: grab; }
+[data-sort-id]:active { cursor: grabbing; }
+[data-drop] { position: relative; }
+[data-drop]::before {
+  content: "";
+  position: absolute;
+  background: var(--ring);
+  pointer-events: none;
+  border-radius: 2px;
+}
+[data-drop="top"]::before { inset: 0 0 auto; height: 2px; }
+[data-drop="bottom"]::before { inset: auto 0 0; height: 2px; }
+[data-drop="left"]::before { inset: 0 auto 0 0; width: 2px; }
+[data-drop="right"]::before { inset: 0 0 0 auto; width: 2px; }
+[data-compact="true"] :is([data-todo-id], [data-exiting]) { padding-block: 2px; }
+
+/* A própria janela delimita os ajustes, inclusive dentro da vitrine. */
+.app-frame { container-type: size; }
+.app-frame header button { color: var(--muted-foreground); }
+.app-frame header button:is(:hover, :focus-visible, [aria-expanded="true"]) { color: var(--foreground); }
+.app-frame header button svg { stroke-width: 1.85; }
+.app-frame :is([data-todo-id], [data-exiting]) { transition: background-color 115ms ease-out; }
+.app-frame :is([data-todo-id], [data-exiting]) [data-slot="checkbox"] {
+  border-radius: 5px;
+  transition-property: background-color, border-color, color;
+}
+.app-frame :is([data-todo-id], [data-exiting]):hover [data-slot="checkbox"]:not([aria-checked="true"]) {
+  border-color: var(--foreground);
+}
+.app-frame [id^="todo-title-"] {
+  text-decoration-color: transparent;
+  transition: color 150ms var(--motion-settle), text-decoration-color 120ms linear;
+}
+.app-frame [data-complete="true"] [id^="todo-title-"] {
+  text-decoration-color: currentColor;
+}
+.app-frame [data-tab-id] { transition: background-color 120ms ease-out, color 120ms ease-out; }
+.app-frame .tab-fill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  transform-origin: left center;
+  background: color-mix(in oklch, var(--foreground) 9%, var(--card));
+  pointer-events: none;
+}
+.app-frame .capture {
+  background: color-mix(in oklch, var(--muted) 48%, var(--card));
+  transition: background-color 120ms, border-color 120ms;
+}
+.app-frame .capture:focus { background: var(--card); }
+.capture-submit {
+  position: absolute;
+  top: 50%;
+  right: 18px;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--foreground);
+  background: var(--muted);
+  transition: color 100ms, background-color 100ms, scale 100ms;
+}
+.capture-submit:disabled { color: var(--muted-foreground); background: transparent; }
+.capture-submit:enabled:hover { background: color-mix(in oklch, var(--foreground) 14%, var(--card)); }
+.capture-submit:enabled:active { scale: .92; }
+.resize-grip {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  color: var(--muted-foreground);
+  opacity: .55;
+}
+.resize-grip:hover { opacity: 1; }
+.resize-grip::after, .resize-grip::before {
+  position: absolute;
+  content: "";
+  height: 1px;
+  background: currentColor;
+  rotate: -45deg;
+}
+.resize-grip::before { width: 10px; top: 6px; left: 1px; }
+.resize-grip::after { width: 5px; top: 8.5px; left: 6px; }
+
+/* Cada amostra desenha um cabeçalho e duas linhas do próprio NoCom. */
+.theme-choice {
+  display: grid;
+  gap: 6px;
+  padding: 5px 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  cursor: pointer;
+  color: var(--muted-foreground);
+  transition: background-color 120ms, border-color 120ms, color 120ms;
+}
+.theme-choice:hover { background: var(--muted); }
+.theme-choice:has(:checked) {
+  color: var(--foreground);
+  border-color: var(--ring);
+  background: var(--muted);
+}
+.theme-choice:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
+.theme-sample {
+  position: relative;
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  padding: 6px 9px;
+  border: 1px solid #8885;
+  border-radius: 5px;
+  color: #333;
+  background: #fff;
+  overflow: hidden;
+}
+.theme-sample span { height: 4px; border-radius: 1.5px; background: currentColor; }
+.theme-sample span:nth-child(1) { width: 35%; margin-bottom: 2px; }
+.theme-sample span:nth-child(2) { width: 94%; opacity: .48; }
+.theme-sample span:nth-child(3) { width: 72%; opacity: .35; }
+.sample-dark { color: #eee; background: #1b1b1b; }
+.sample-system::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 50%;
+  background: white;
+  mix-blend-mode: difference;
+}
+.sample-system { isolation: isolate; }
+.size-choices { padding: 3px; background: var(--muted); border-radius: 8px; }
+.size-choices button {
+  height: 26px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid transparent;
+  color: var(--muted-foreground);
+  border-radius: 6px;
+  transition: background-color 120ms, color 120ms;
+}
+.size-choices button:hover { color: var(--foreground); }
+.size-choices button[aria-pressed="true"] {
+  color: var(--foreground);
+  font-weight: 550;
+  background: var(--card);
+  border-color: var(--border);
+}
+.empty-state { padding-block: clamp(16px, 8cqh, 60px); }
+.empty-state > p { max-width: 100%; overflow-wrap: anywhere; }
+.empty-symbol {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+@container (min-width: 450px) {
+  .app-frame :is([data-todo-id], [data-exiting]) { column-gap: 12px; }
+  .app-frame [id^="todo-title-"], .app-frame .capture { font-size: 14px; }
+  .app-frame :is([data-todo-id], [data-exiting]) { padding-inline: 12px; }
+  .app-frame header, .app-frame footer { padding-inline: 16px; }
+  .app-frame .tab-scroller { margin-inline-start: 4px; }
+  .app-frame .capture { padding-inline-start: 14px; }
+
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-frame *, .app-frame *::before, .app-frame *::after {
+    transition-duration: 0s !important;
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+  }
+  .app-frame button:active { scale: 1; translate: none; }
+  .app-frame .capture-submit:active { translate: 0 -50%; }
+}
+
+[data-round="true"] :is([data-todo-id], [data-exiting]) [data-slot="checkbox"] { border-radius: 50%; }
+[data-group="pin"] { background: color-mix(in srgb, var(--foreground) 5%, transparent); font-weight: 500; }
+[data-transfer] { outline: 2px solid var(--foreground); outline-offset: -2px; }
+[data-drag-source] { background-color: var(--muted); }
+[data-drag-source] > * { opacity: .45; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-dragging] [data-sort-id] { transition: translate 130ms ease-out; }
+}
+
+/* Dicas na área já reservada para arrastar a janela. */
+.header-hints {
+  display: grid;
+  justify-items: end;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.header-hints span {
+  grid-area: 1 / 1;
+  pointer-events: none;
+  opacity: 0;
+  white-space: nowrap;
+}
+.header-hints kbd {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  margin-inline-start: 3px;
+  padding: 1px 4px;
+  font: inherit;
+  font-size: 11px;
+}
+header:not(:has([data-hint]:focus-visible)):has([data-hint="overview"]:hover) .hint-overview,
+header:not(:has([data-hint]:focus-visible)):has([data-hint="search"]:hover) .hint-search,
+header:not(:has([data-hint]:focus-visible)):has([data-hint="settings"]:hover) .hint-settings,
+header:not(:has([data-hint]:focus-visible)):has([data-hint="hide"]:hover) .hint-hide {
+  opacity: 1;
+  transition: opacity 100ms 260ms;
+}
+header:has([data-hint="overview"]:focus-visible) .hint-overview,
+header:has([data-hint="search"]:focus-visible) .hint-search,
+header:has([data-hint="settings"]:focus-visible) .hint-settings,
+header:has([data-hint="hide"]:focus-visible) .hint-hide {
+  opacity: 1;
+}
+.task-progress { display: inline-flex; flex: none; color: var(--muted-foreground); }
+.task-progress svg { width: 16px; height: 16px; }
+.task-progress path { opacity: 0; }
+.task-progress[data-finished="true"] { color: var(--foreground); }
+.task-progress[data-finished="true"] path { opacity: 1; }
+[data-completed-toggle][aria-expanded="false"] svg { rotate: -90deg; }
+[data-completed-toggle]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.notice-strip [data-slot="button"] { color: var(--foreground); }
+.undo-time {
+  position: absolute;
+  inset: auto 6px 0;
+  height: 2px;
+  border-radius: 1px;
+  background-color: currentColor;
+  opacity: .55;
+  pointer-events: none;
+  transform-origin: left;
+}
+@keyframes undo-elapse { to { transform: scaleX(0); } }
+@keyframes list-wait { to { opacity: .52; } }
+@media (prefers-reduced-motion: no-preference) {
+  .undo-time { animation: undo-elapse linear forwards; }
+  .task-progress circle { transition: stroke-dashoffset 340ms var(--motion-settle); }
+  .task-progress path { transition: opacity 120ms; }
+  .task-progress[data-finished="true"] path { transition-delay: 145ms; }
+  [data-completed-toggle] svg { transition: rotate 155ms var(--motion-settle); }
+  .loading-list { animation: list-wait 900ms ease-in-out infinite alternate; }
+  [data-page] svg:last-child { transition: translate 150ms var(--motion-settle); }
+  [data-page]:is(:hover, :focus-visible) svg:last-child { translate: 2px 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .undo-time { display: none; }
+  .header-hints span { transition-delay: 0s !important; }
+}
+
+/* A linha já marcada cede o lugar enquanto o FLIP move as demais. */
+.app-frame [data-exiting] {
+  position: absolute;
+  inset-inline: 0;
+  pointer-events: none;
+  opacity: 0;
+}
+@keyframes complete-fold {
+  0%, 22% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-4px) scale(.97); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app-frame [data-exiting] {
+    animation: complete-fold 155ms ease-out both;
+    transform-origin: left center;
   }
 }

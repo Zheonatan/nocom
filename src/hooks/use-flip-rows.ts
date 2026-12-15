@@ -59,6 +59,7 @@ export function useFlipRows(
   signature: string,
 ) {
   const previous = useRef(new Map<string, number>());
+  const width = useRef(0);
   /**
    * Chegadas em curso: id → instante em que a animação começou.
    *
@@ -105,6 +106,10 @@ export function useFlipRows(
       return;
     }
 
+    // Depois de redimensionar, as linhas podem ter quebrado em lugares
+    // diferentes. Não animar posições medidas com a largura antiga.
+    const resized = root.clientWidth !== width.current;
+    width.current = root.clientWidth;
     const now = performance.now();
     // Chegada que já terminou sai do mapa aqui, e não no `animationend`: o nó
     // que a começou pode ter sido destruído no meio (ver `arriving`), e nesse
@@ -113,7 +118,9 @@ export function useFlipRows(
       if (now - since >= ARRIVE_MS) arriving.current.delete(id);
     }
 
-    const rows = root.querySelectorAll<HTMLElement>("[data-todo-id]");
+    const rows = root.querySelectorAll<HTMLElement>("[data-todo-id], [data-flip-divider]");
+    // O cabeçalho também ocupa a vaga deixada pela última pendência.
+    const delay = root.querySelector("[data-exiting]") ? 145 : TRAVEL_DELAY_MS;
     const next = new Map<string, number>();
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -123,8 +130,8 @@ export function useFlipRows(
     // vez. Com dez linhas a diferença é imperceptível — a razão de escrever
     // assim é que o laço não vira uma armadilha quando a lista crescer.
     for (const row of rows) {
-      const id = row.dataset.todoId;
-      if (id !== undefined) next.set(id, row.offsetTop);
+      const id = row.dataset.todoId ?? "divider:completed";
+      next.set(id, row.offsetTop);
     }
 
     /**
@@ -158,14 +165,13 @@ export function useFlipRows(
     };
 
     for (const row of rows) {
-      const id = row.dataset.todoId;
-      if (id === undefined) continue;
+      const id = row.dataset.todoId ?? "divider:completed";
       const top = next.get(id);
       const before = previous.current.get(id);
 
       if (before === undefined) {
         // Linha que ainda não estava aqui: chega do começo.
-        arrive(row, id, 0);
+        if (row.dataset.todoId) arrive(row, id, 0);
         continue;
       }
 
@@ -180,16 +186,20 @@ export function useFlipRows(
       // inteira — a linha troca de lugar sem animação. O que NÃO sai é a
       // chegada acima: ela vira uma esmaecida sem deslocamento (index.css),
       // porque avisar que algo apareceu é informação, não enfeite.
-      if (reduced || top === undefined || before === top) continue;
+      if (reduced || resized || root.hasAttribute("data-previewed") || top === undefined || before === top) continue;
+      for (const animation of row.getAnimations()) {
+        if (animation.id === "row-travel") animation.cancel();
+      }
 
       row.animate(
         [{ transform: `translateY(${before - top}px)` }, { transform: "none" }],
         {
+          id: "row-travel",
           duration: TRAVEL_MS,
-          delay: TRAVEL_DELAY_MS,
+          delay,
           easing: SETTLE,
           // `backwards`: sem isto a linha salta para o lugar novo, espera os
-          // 70ms lá e só então volta para animar — o atraso viraria justamente
+          // o atraso lá e só então volta para animar — o atraso viraria justamente
           // o pulo que o FLIP existe para tirar.
           fill: "backwards",
         },

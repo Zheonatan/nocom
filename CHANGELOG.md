@@ -9,6 +9,23 @@ Este arquivo também é a fonte das notas de release: o
 o corpo da release no GitHub, e o `npm run publicar` se recusa a publicar uma
 versão que ainda não tenha seção aqui.
 
+## 0.8.0 — 2026-12-15
+
+**Organização por aba.** Fixe tarefas, arraste para reordenar ou solte sobre
+outra aba para transferir. Recolha as concluídas e acompanhe o progresso
+no rodapé. A busca continua encontrando as tarefas recolhidas.
+
+**Todas as abas e histórico.** Veja as pendências de todas as listas em um
+só lugar e reabra tarefas removidas por Limpar concluídas.
+
+**Aparência e navegação.** Escolha o tema claro, escuro ou do sistema,
+ajuste o tamanho da janela e experimente o modo compacto e as caixas
+de seleção circulares. As configurações agora são divididas por assunto,
+com uma página para consultar os lembretes agendados.
+
+**Recuperação de dados.** Acesse os backups locais em Configurações →
+Dados e backups. O aviso de Desfazer pausa enquanto você interage com ele.
+
 ## 0.7.0 — 2026-10-14
 
 **Links dentro do título.** Escreva `palavra::endereço` — por exemplo

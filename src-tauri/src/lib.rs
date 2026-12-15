@@ -28,7 +28,7 @@ use tauri_plugin_global_shortcut::Shortcut;
 use atalho::Atalho;
 use atualizacao::{Disponivel, Pendente};
 use idioma::Idioma;
-use janela::{Janela, Posicao, Retangulo};
+use janela::{Dimensoes, Janela, Posicao, Retangulo, Tamanho};
 use store::{AbaFechada, ContagemAba, Importado, Lembrete, Recorrencia, Store, Tab, Todo};
 
 /// Rótulo da única janela, fixado no `tauri.conf.json`. O tray precisa achá-la
@@ -448,6 +448,21 @@ async fn list_pending_counts(store: State<'_, Store>) -> Result<Vec<ContagemAba>
     store.pendentes_por_aba()
 }
 
+#[tauri::command]
+async fn list_history(store: State<'_, Store>) -> Result<Vec<Todo>, String> {
+    store.historico()
+}
+
+#[tauri::command]
+async fn reopen_todo(id: String, app: AppHandle, store: State<'_, Store>) -> Result<Todo, String> {
+    mutar(&app, || store.reabrir(&id))
+}
+
+#[tauri::command]
+async fn backup_info(store: State<'_, Store>) -> Result<(String, Option<String>), String> {
+    Ok(store.pasta_backup())
+}
+
 /// Grava o estado inteiro no caminho que o usuário escolheu no diálogo de salvar
 /// (Adendo 13). O caminho vem do frontend; quem escreve é o backend, pela mesma
 /// gravação atômica do `todos.json`.
@@ -629,6 +644,9 @@ fn encerrar(app: &AppHandle) {
 }
 
 fn descarregar_posicao(app: &AppHandle) {
+    if let Some(estado) = app.try_state::<Dimensoes>() {
+        estado.gravar_agora();
+    }
     if let Some(estado) = app.try_state::<Janela>() {
         estado.gravar_agora();
     }
@@ -659,6 +677,24 @@ fn alternar_janela(app: &AppHandle) {
     }
 }
 
+fn dimensionar(janela: &WebviewWindow, tamanho: Tamanho) -> Result<(), String> {
+    let area = janela.current_monitor().ok().flatten().map(|monitor| {
+        let util = monitor.work_area().size.to_logical::<u32>(monitor.scale_factor());
+        (util.width, util.height)
+    }).unwrap_or((820, 1000));
+    let tamanho = tamanho.limitado(area);
+    janela.set_size(tauri::LogicalSize::new(tamanho.largura, tamanho.altura))
+        .map_err(|erro| erro.to_string())
+}
+
+#[tauri::command]
+async fn resize_window(window: WebviewWindow, largura: u32, altura: u32) -> Result<(), String> {
+    let antes = window.outer_position().map_err(|erro| erro.to_string())?;
+    dimensionar(&window, Tamanho { largura, altura })?;
+    reposicionar(&window, Posicao { x: antes.x, y: antes.y });
+    Ok(())
+}
+
 /// Devolve a janela ao lugar onde o usuário a deixou, **se aquele lugar ainda
 /// existir**. Quando não existir, não faz nada: o `center: true` do
 /// `tauri.conf.json` já colocou a janela no meio da tela, e o meio da tela é
@@ -670,6 +706,10 @@ fn restaurar_posicao(janela: &WebviewWindow) {
     let Some(desejada) = estado.desejada() else {
         return;
     };
+    reposicionar(janela, desejada);
+}
+
+fn reposicionar(janela: &WebviewWindow, desejada: Posicao) {
     let Ok(tamanho) = janela.outer_size() else {
         return;
     };
@@ -721,6 +761,17 @@ fn acompanhar_janela(janela: &WebviewWindow) {
             descarregar_posicao(&app);
             if let Some(alvo) = app.get_webview_window(JANELA) {
                 let _ = alvo.hide();
+            }
+        }
+        WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+            if let Some(alvo) = app.get_webview_window(JANELA) {
+                if let Ok(escala) = alvo.scale_factor() {
+                    let logico = size.to_logical::<u32>(escala);
+                    app.state::<Dimensoes>().registrar(Tamanho {
+                        largura: logico.width,
+                        altura: logico.height,
+                    });
+                }
             }
         }
         WindowEvent::Moved(posicao) => {
@@ -973,6 +1024,7 @@ pub fn run() {
             app.manage(Store::abrir(diretorio.join("todos.json")));
             // Arquivo próprio, ao lado das tarefas e não dentro delas: um JSON de
             // tarefas corrompido não pode levar junto a posição, nem o contrário.
+            app.manage(Dimensoes::abrir(diretorio.join("tamanho.json")));
             app.manage(Janela::abrir(diretorio.join("janela.json")));
             // Mesma regra, terceiro arquivo. Antes do tray de propósito: o rótulo do
             // item "Mostrar/Esconder" anuncia a combinação, e ele nasce ali.
@@ -981,6 +1033,10 @@ pub fn run() {
             if let Some(janela) = app.get_webview_window(JANELA) {
                 // Nesta ordem: restaurar antes de acompanhar evita que o próprio
                 // reposicionamento seja registrado como movimento do usuário.
+                if let Some(tamanho) = app.state::<Dimensoes>().desejada() {
+                    let _ = dimensionar(&janela, tamanho);
+                    let _ = janela.center();
+                }
                 restaurar_posicao(&janela);
                 acompanhar_janela(&janela);
                 // Depois das duas: é o handle nativo que o DWM recebe, e ele só
@@ -1075,8 +1131,12 @@ pub fn run() {
             list_recurring,
             revive_todos,
             list_pending_counts,
+            list_history,
+            reopen_todo,
+            backup_info,
             export_data,
             import_data,
+            resize_window,
             hide_window,
             quit_app
         ])

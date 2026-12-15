@@ -335,6 +335,10 @@ export function importData(path: string): Promise<ImportSummary> {
   return invoke<ImportSummary>("import_data", { path });
 }
 
+export function backupInfo(): Promise<[string, string | null]> {
+  return invoke("backup_info");
+}
+
 export function listTabs(): Promise<Tab[]> {
   return invoke<Tab[]>("list_tabs");
 }
@@ -539,3 +543,11 @@ export function byCreatedAt(
 // `byDisplayOrder` mora em `lib/order.ts` (reexportado no topo).
 
 // `nextTabName` e `neighbourTabId` moram em `lib/tabs.ts` (reexportados no topo).
+
+export function listHistory(): Promise<Todo[]> {
+  return invoke("list_history");
+}
+
+export function reopenTodo(id: string): Promise<Todo> {
+  return invoke("reopen_todo", { id });
+}

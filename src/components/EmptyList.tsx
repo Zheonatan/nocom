@@ -1,3 +1,5 @@
+import { Inbox, ListPlus } from "lucide-react";
+import { EmptyState } from "@/components/EmptyState";
 import { t } from "@/lib/i18n";
 import { isLinux, TRAY_PLACE } from "@/lib/todos";
 
@@ -57,66 +59,27 @@ export function EmptyList({
   shortcut: string;
   shortcutActive: boolean;
 }) {
-  if (!firstRun) {
-    return (
-      <p className="arrive px-2 py-6 text-center text-xs text-muted-foreground">
-        {t("empty.title")}
-        <span className="mt-1.5 block">
-          {shortcutActive
-            ? t("empty.hint", { shortcut })
-            : t(LINUX ? "empty.hintInactiveLinux" : "empty.hintInactive", {
-                place: TRAY_PLACE,
-              })}
-        </span>
-      </p>
-    );
-  }
-
   return (
-    // `text-balance` é herdado, então vale para as três frases de uma vez. Sem
-    // ele, a linha de cima quebrava com "Enter." sozinho embaixo e a do meio
-    // quebrava depois de "de", pendurando a preposição no fim da linha. Uma
-    // largura menor não resolvia — só mudava onde o rio ficava feio.
-    <div className="arrive px-2 py-6 text-center text-balance">
-      {/* Cinza, e não tinta: é a frase que menos precisa ser dita nesta tela.
-          O cursor já está piscando no campo logo acima — o campo convida
-          sozinho, e a instrução aqui só confirma o que fazer com o Enter. */}
-      <p className="text-xs text-muted-foreground">{t("empty.firstRunAction")}</p>
-
-      {/* Os 24px do estado vazio, e o único lugar do app que os gasta. Não é
-          espaçamento: é o corte entre "o que fazer agora" e "como voltar
-          depois", que são dois assuntos e não uma lista de três dicas. */}
-      {/* A hierarquia se faz com peso e com cinza, e não com um quarto tamanho:
-          a linha de cima é tinta em peso 500 porque é a que decide se o app
-          sobrevive ao primeiro Escape; a segunda é a rede de segurança, em névoa.
-          Com o atalho morto, os papéis trocam de frase: a bandeja é a única via
-          que existe e sobe para a tinta, e a névoa explica e aponta a engrenagem
-          — nunca as duas vias em tinta, porque duas linhas de peso 500 são
-          nenhuma. */}
+    <EmptyState icon={firstRun ? ListPlus : Inbox}
+      title={t(firstRun ? "look.welcome" : "look.empty")}>
+      <p>{t(firstRun ? "empty.firstRunAction" : "look.prompt")}</p>
       {shortcutActive ? (
         <>
-          <p className="mt-6 text-xs font-medium text-foreground">
-            {t("empty.wayBackShortcut", { shortcut })}
+          <p className="mt-3 text-foreground">
+            {t(firstRun ? "empty.wayBackShortcut" : "empty.hint", { shortcut })}
           </p>
-          <p className="mt-1.5 text-xs text-muted-foreground">
-            {t(LINUX ? "empty.wayBackTrayLinux" : "empty.wayBackTray", {
-              place: TRAY_PLACE,
-            })}
-          </p>
+          {firstRun && <p className="mt-1">
+            {t(LINUX ? "empty.wayBackTrayLinux" : "empty.wayBackTray", { place: TRAY_PLACE })}
+          </p>}
         </>
       ) : (
         <>
-          <p className="mt-6 text-xs font-medium text-foreground">
-            {t(
-              LINUX ? "empty.wayBackTrayPrimaryLinux" : "empty.wayBackTrayPrimary",
-              { place: TRAY_PLACE },
-            )}
+          <p className="mt-3 text-foreground">
+            {t(LINUX ? "empty.wayBackTrayPrimaryLinux" : "empty.wayBackTrayPrimary", { place: TRAY_PLACE })}
           </p>
-          <p className="mt-1.5 text-xs text-muted-foreground">
-            {t("empty.shortcutTaken", { shortcut })}
-          </p>
+          <p>{t("empty.shortcutTaken", { shortcut })}</p>
         </>
       )}
-    </div>
+    </EmptyState>
   );
 }

@@ -1,5 +1,5 @@
-import { memo } from "react";
-import { Bell, Repeat as RepeatIcon, X } from "lucide-react";
+import { memo, useLayoutEffect, useRef } from "react";
+import { Pin, PinOff, Bell, Repeat as RepeatIcon, X } from "lucide-react";
 import { InlineEdit } from "@/components/InlineEdit";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -64,6 +64,7 @@ const HORA_DO_LEMBRETE: string = new Intl.DateTimeFormat(undefined, {
 }).format(new Date(2000, 0, 1, REMINDER_HOUR));
 
 type TodoRowProps = {
+  exitTop?: number;
   todo: Todo;
   /**
    * Todas as abas, para o "Mover para" do menu de contexto (Adendo 13). A linha
@@ -86,8 +87,11 @@ type TodoRowProps = {
    * primitivo atravessa o `memo` sem custo.
    */
   dayFirst: boolean;
-  /** Linha ainda sem id real do backend: não dá para renomear o que não existe. */
+  /** Aguarda a inclusão ou uma alteração da linha no disco. */
   pending: boolean;
+  sortable?: boolean;
+  pinned: boolean;
+  onPin: (id: string) => void;
   editing: boolean;
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
@@ -162,7 +166,7 @@ function DatePill({
     <mark
       id={id}
       className={[
-        "box-decoration-clone rounded-sm px-1 font-medium",
+        "box-decoration-clone rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums",
         today
           ? "bg-today text-today-foreground"
           : "bg-foreground/10 text-foreground",
@@ -259,11 +263,15 @@ function LinkText({
 }
 
 export const TodoRow = memo(function TodoRow({
+  exitTop,
   todo,
   tabs,
   today,
   dayFirst,
   pending,
+  pinned,
+  sortable,
+  onPin,
   editing,
   onToggle,
   onDelete,
@@ -275,6 +283,22 @@ export const TodoRow = memo(function TodoRow({
   onSetReminder,
   onOpenLink,
 }: TodoRowProps) {
+  // A confirmação é do gesto, nunca da montagem de uma linha já concluída.
+  const rowRef = useRef<HTMLLIElement>(null);
+  const previousDone = useRef(todo.done);
+  useLayoutEffect(() => {
+    const changed = previousDone.current !== todo.done;
+    previousDone.current = todo.done;
+    if (!changed || !todo.done || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const box = rowRef.current?.querySelector<HTMLElement>('[data-slot="checkbox"]');
+    const press = box?.animate([
+      { transform: "scale(1)" },
+      { transform: "scale(.82)", offset: .28 },
+      { transform: "scale(1)" },
+    ], { duration: 175, easing: "ease-out" });
+    return () => press?.cancel();
+  }, [todo.done]);
+
   // As abas para onde esta tarefa PODE ir. A própria fica de fora: um item de
   // "mover" que não move nada só ensinaria desconfiança do menu.
   const outrasAbas = tabs.filter((tab) => tab.id !== todo.tab_id);
@@ -332,14 +356,28 @@ export const TodoRow = memo(function TodoRow({
     {/* `data-todo-id` é a âncora do FLIP em `useFlipRows`: é por ele que a
         animação sabe de onde para onde esta linha andou. */}
     <li
-      data-todo-id={todo.id}
+      ref={rowRef}
+      data-complete={todo.done}
+      draggable={!!sortable && !pending && !editing}
+      data-sort-id={sortable && !pending && !editing ? todo.id : undefined}
+      data-group={todo.done ? "done" : pinned ? "pin" : "open"}
+      data-todo-id={exitTop === undefined ? todo.id : undefined}
+      data-exiting={exitTop !== undefined || undefined}
+      inert={exitTop !== undefined}
+      style={exitTop === undefined ? undefined : { top: exitTop }}
       // F2 é o duplo clique do teclado, e o handler fica na LINHA, não no
       // título: assim ele funciona com o foco no checkbox ou no botão de
       // remover — as duas paradas de tabulação que a linha já tem — sem
       // acrescentar uma terceira. Renomear era, até aqui, gesto exclusivo de
       // mouse; o mesmo `title` que o DESIGN.md proíbe tornar exclusivo.
       onKeyDown={(e) => {
-        if (e.key !== "F2" || editing || pending) return;
+        if (editing || pending) return;
+        if (e.altKey && e.code === "KeyP" && !e.metaKey && !e.ctrlKey && !todo.done) {
+          e.preventDefault();
+          onPin(todo.id);
+          return;
+        }
+        if (e.key !== "F2") return;
         e.preventDefault();
         onStartEdit(todo.id);
       }}
@@ -351,11 +389,12 @@ export const TodoRow = memo(function TodoRow({
       // `relative`: é esta caixa que dá altura ao alvo do checkbox — ver o
       // comentário dele abaixo. A classe continua sendo uma string literal, que é
       // o que o `useFlipRows` exige.
-      className="group relative flex items-center gap-2 rounded-md px-2 py-2 hover:bg-muted/60"
+      className="group relative flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/70 focus-within:bg-muted/70"
     >
       <Checkbox
         checked={todo.done}
-        onCheckedChange={() => onToggle(todo.id)}
+        aria-disabled={pending}
+        onCheckedChange={() => { if (!pending) onToggle(todo.id); }}
         // O nome acessível vem do título ao lado. Antes vinha de um `htmlFor`,
         // que também fazia o clique no título alternar a tarefa — ver abaixo.
         //
@@ -394,6 +433,13 @@ export const TodoRow = memo(function TodoRow({
         // duplo clique de editar.
         className="static shrink-0 after:inset-y-0 after:-left-2 after:right-auto after:w-11"
       />
+      {pinned && !todo.done && !editing && (
+        <button type="button" onClick={() => onPin(todo.id)}
+          aria-label={t("view.unpin")} title={t("view.unpin")}
+          className="flex size-5 shrink-0 items-center justify-center rounded-sm hover:bg-muted">
+          <Pin className="size-3.5" />
+        </button>
+      )}
       {editing ? (
         // `key` no id: trocar de linha em edição remonta o editor com o texto
         // certo, sem precisar sincronizar estado via efeito.
@@ -548,14 +594,21 @@ export const TodoRow = memo(function TodoRow({
         variant="ghost"
         size="icon-xs"
         aria-label={t("task.remove", { title: todo.title })}
+        disabled={pending}
         onClick={() => onDelete(todo.id)}
-        className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+        className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
       >
         <X />
       </Button>
     </li>
     </ContextMenuTrigger>
     <ContextMenuContent>
+      {(!todo.done || pinned) && (
+        <ContextMenuItem onSelect={() => onPin(todo.id)}>
+          {pinned ? <PinOff /> : <Pin />}
+          {t(pinned ? "view.unpin" : "view.pin")}
+        </ContextMenuItem>
+      )}
       {/* "Mover para" desabilita com uma aba só, em vez de sumir: o menu que
           muda de tamanho conforme o estado ensina a procurar opções que não
           estão lá. O submenu limita a largura e trunca o nome — a Regra do

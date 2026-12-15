@@ -1,4 +1,4 @@
-//! Posição da janela entre execuções.
+//! Posição física e dimensões lógicas da janela entre execuções.
 //!
 //! Fica em arquivo próprio, ao lado de `todos.json` e nunca dentro dele: são dois
 //! estados com tempos de vida e riscos diferentes, e um JSON de tarefas truncado
@@ -37,20 +37,38 @@ pub struct Retangulo {
     pub altura: i32,
 }
 
-pub struct Janela {
-    estado: Mutex<Estado>,
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Tamanho {
+    pub largura: u32,
+    pub altura: u32,
+}
+
+impl Tamanho {
+    pub fn limitado(self, area: (u32, u32)) -> Self {
+        Self {
+            largura: self.largura.clamp(360, area.0.clamp(360, 820)),
+            altura: self.altura.clamp(420, area.1.clamp(420, 1000)),
+        }
+    }
+}
+
+pub type Janela = Preferencia<Posicao>;
+pub type Dimensoes = Preferencia<Tamanho>;
+
+pub struct Preferencia<T> {
+    estado: Mutex<Estado<T>>,
     arquivo: PathBuf,
 }
 
-struct Estado {
-    atual: Option<Posicao>,
-    gravada: Option<Posicao>,
+struct Estado<T> {
+    atual: Option<T>,
+    gravada: Option<T>,
     ultima_gravacao: Option<Instant>,
 }
 
-impl Janela {
+impl<T: serde::de::DeserializeOwned + Serialize + Copy + Eq> Preferencia<T> {
     pub fn abrir(arquivo: PathBuf) -> Self {
-        let gravada: Option<Posicao> = persistencia::ler_opcional(&arquivo);
+        let gravada: Option<T> = persistencia::ler_opcional(&arquivo);
         Self {
             estado: Mutex::new(Estado {
                 atual: gravada,
@@ -63,16 +81,16 @@ impl Janela {
 
     /// A posição pedida pelo disco, ainda **sem** validação de visibilidade:
     /// quem restaura precisa passá-la por `posicao_visivel` antes de usar.
-    pub fn desejada(&self) -> Option<Posicao> {
+    pub fn desejada(&self) -> Option<T> {
         self.estado.lock().ok()?.atual
     }
 
     /// Anota o movimento sempre; toca no disco no máximo a cada `INTERVALO`.
-    pub fn registrar(&self, posicao: Posicao) {
+    pub fn registrar(&self, valor: T) {
         let Ok(mut estado) = self.estado.lock() else {
             return;
         };
-        estado.atual = Some(posicao);
+        estado.atual = Some(valor);
         let vencido = estado
             .ultima_gravacao
             .map(|momento| momento.elapsed() >= INTERVALO)
@@ -93,7 +111,7 @@ impl Janela {
     }
 }
 
-fn gravar(arquivo: &Path, estado: &mut Estado) {
+fn gravar<T: Serialize + Copy + Eq>(arquivo: &Path, estado: &mut Estado<T>) {
     let Some(atual) = estado.atual else {
         return;
     };
@@ -283,6 +301,23 @@ mod tests {
         let obtida = posicao_visivel(Posicao { x: 1919, y: 1079 }, TAMANHO, &[tela_principal()])
             .expect("um pixel ainda encosta");
         assert_eq!(obtida, Posicao { x: 1560, y: 600 });
+    }
+
+    #[test]
+    fn tamanho_logico_lembra_o_ultimo_arrasto_e_respeita_a_area_util() {
+        let dir = std::env::temp_dir().join(format!("nocom-size-{}", uuid::Uuid::new_v4()));
+        let arquivo = dir.join("tamanho.json");
+        let prefs = Dimensoes::abrir(arquivo.clone());
+        let pequeno = Tamanho { largura: 360, altura: 420 };
+        let grande = Tamanho { largura: 820, altura: 1000 };
+        prefs.registrar(pequeno);
+        prefs.registrar(grande);
+        prefs.gravar_agora();
+        let salvo = Dimensoes::abrir(arquivo).desejada().unwrap();
+        assert_eq!(salvo, grande);
+        assert_eq!(salvo.limitado((900, 645)).altura, 645);
+        assert_eq!(salvo.limitado((100, 200)), pequeno);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

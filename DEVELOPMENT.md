@@ -52,14 +52,14 @@ no [`CHANGELOG.md`](CHANGELOG.md).
 **É um comando:**
 
 ```sh
-npm run publicar -- 0.7.0
+npm run publicar -- 0.8.0
 ```
 
 Ele sobe o número nos oito arquivos que o citam (`package.json`, `package-lock.json`, `Cargo.toml`,
 `Cargo.lock`, `tauri.conf.json`, os links de download dos dois READMEs e os
 exemplos deste documento) e regera o `site/`, porque o HTML da landing page é
 estático e embute a versão nos links de download — subir o manifesto sozinho não
-move a página (ver `scripts/site.mjs`). Depois comita, cria a tag `v0.7.0` e
+move a página (ver `scripts/site.mjs`). Depois comita, cria a tag `v0.8.0` e
 empurra. Se qualquer arquivo tiver mudado de forma, ele para antes de comitar em
 vez de subir uma versão pela metade — e ele se recusa a publicar uma versão sem
 seção no [`CHANGELOG.md`](CHANGELOG.md), que é de onde saem as notas da release.
@@ -74,7 +74,7 @@ roda. Como os crates ficam presos pelo `Cargo.lock`, `@tauri-apps/api` e
 `@tauri-apps/plugin-opener` usam `~` e não `^`: um `npm install` que puxe o menor
 seguinte derruba a release sem que nada falhe na máquina de quem desenvolve. Ao
 acrescentar um plugin do Tauri, confira o par npm/crate antes de publicar (foi
-exatamente isto que derrubou a 0.7.0 na primeira tentativa).
+exatamente isto que derrubou a 0.8.0 na primeira tentativa).
 
 Da tag em diante o [workflow](.github/workflows/release.yml) faz o resto sozinho:
 
@@ -111,7 +111,7 @@ abaixo:
 precisa que o pacote já exista. Com o `.exe` de uma release publicada:
 
 ```powershell
-wingetcreate new https://github.com/Zheonatan/nocom/releases/download/v0.7.0/NoCom_0.7.0_x64-setup.exe
+wingetcreate new https://github.com/Zheonatan/nocom/releases/download/v0.8.0/NoCom_0.8.0_x64-setup.exe
 ```
 
 Responda `Zheonatan.NoCom` como identificador — é o que o job procura. Da
